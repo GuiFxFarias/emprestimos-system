@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/client'
-import type { EmprestimoCalculado, Cliente, Configuracoes, Pagamento, AnotacaoEmprestimo, PagamentoDestino, ChequeComCliente } from '@/lib/types'
+import type { EmprestimoCalculado, Cliente, Configuracoes, Pagamento, AnotacaoEmprestimo, PagamentoDestino, ChequeComCliente, ComprovantePagamento, AnotacaoCheque } from '@/lib/types'
 
 // ── Query Keys ────────────────────────────────────────────────
 export const queryKeys = {
@@ -9,6 +9,7 @@ export const queryKeys = {
   configuracoes: () => ['configuracoes'] as const,
   pagamentos: () => ['pagamentos'] as const,
   cheques: () => ['cheques'] as const,
+  anotacoesCheque: () => ['anotacoes_cheque'] as const,
 }
 
 // nome do cliente vem junto via FK cheques.cliente_id → clientes
@@ -46,6 +47,12 @@ export async function fetchCheques(): Promise<ChequeComCliente[]> {
   return (data ?? []) as ChequeComCliente[]
 }
 
+export async function fetchAnotacoesCheque(): Promise<AnotacaoCheque[]> {
+  const supabase = createClient()
+  const { data } = await supabase.from('anotacoes_cheque').select('*').order('created_at', { ascending: false })
+  return (data ?? []) as AnotacaoCheque[]
+}
+
 export async function fetchConfiguracoes(): Promise<Configuracoes | null> {
   const supabase = createClient()
   const { data, error } = await supabase.from('configuracoes').select('*').single()
@@ -57,6 +64,7 @@ export interface ClienteDetailData {
   emprestimos: EmprestimoCalculado[]
   pagamentosPorEmp: Record<string, Pagamento[]>
   anotacoesPorEmp: Record<string, AnotacaoEmprestimo[]>
+  comprovantesPorEmp: Record<string, ComprovantePagamento[]>
 }
 
 export async function fetchClienteDetail(clienteId: string): Promise<ClienteDetailData> {
@@ -67,16 +75,17 @@ export async function fetchClienteDetail(clienteId: string): Promise<ClienteDeta
     .eq('cliente_id', clienteId)
     .order('data_emprestimo', { ascending: false })
 
-  if (!emps?.length) return { emprestimos: [], pagamentosPorEmp: {}, anotacoesPorEmp: {} }
+  if (!emps?.length) return { emprestimos: [], pagamentosPorEmp: {}, anotacoesPorEmp: {}, comprovantesPorEmp: {} }
 
   const empIds = emps.map(e => e.id)
-  const [{ data: pags }, { data: anots }] = await Promise.all([
+  const [{ data: pags }, { data: anots }, { data: comps }] = await Promise.all([
     supabase.from('pagamentos').select('*').in('emprestimo_id', empIds).order('data_pagamento'),
     supabase
       .from('anotacoes_emprestimo')
       .select('*')
       .in('emprestimo_id', empIds)
       .order('created_at', { ascending: false }),
+    supabase.from('comprovantes_pagamento').select('*').in('emprestimo_id', empIds),
   ])
 
   const pagamentosPorEmp: Record<string, Pagamento[]> = {}
@@ -91,9 +100,13 @@ export async function fetchClienteDetail(clienteId: string): Promise<ClienteDeta
     anotacoesPorEmp[a.emprestimo_id].push(a)
   }
 
+  const comprovantesPorEmp: Record<string, ComprovantePagamento[]> = {}
+  for (const c of comps ?? []) (comprovantesPorEmp[c.emprestimo_id] ??= []).push(c)
+
   return {
     emprestimos: emps as EmprestimoCalculado[],
     pagamentosPorEmp,
     anotacoesPorEmp,
+    comprovantesPorEmp,
   }
 }

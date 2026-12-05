@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import type { EmprestimoCalculado, Cliente, Configuracoes, ChequeComCliente } from '@/lib/types'
+import type { EmprestimoCalculado, Cliente, Configuracoes, ChequeComCliente, AnotacaoCheque } from '@/lib/types'
 import { CHEQUES_SELECT, type PagamentoResumo } from '@/lib/queries'
 
 export async function serverFetchEmprestimosCalculados(): Promise<EmprestimoCalculado[]> {
@@ -31,4 +31,10 @@ export async function serverFetchCheques(): Promise<ChequeComCliente[]> {
   const supabase = await createClient()
   const { data } = await supabase.from('cheques').select(CHEQUES_SELECT).order('data_vencimento')
   return (data ?? []) as ChequeComCliente[]
+}
+
+export async function serverFetchAnotacoesCheque(): Promise<AnotacaoCheque[]> {
+  const supabase = await createClient()
+  const { data } = await supabase.from('anotacoes_cheque').select('*').order('created_at', { ascending: false })
+  return (data ?? []) as AnotacaoCheque[]
 }

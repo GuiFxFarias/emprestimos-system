@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -15,7 +15,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Paperclip, X } from 'lucide-react'
+import { filtrarArquivosValidos } from '@/components/comprovantes-section'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { addDays, parseISO } from 'date-fns'
 import { formatBRL, formatDate } from '@/lib/format'
@@ -115,13 +116,16 @@ interface Props {
   emprestimo: EmprestimoCalculado | null
   pagamentos: Pagamento[]
   onClose: () => void
-  onSubmit: (values: PagamentoFormValues) => Promise<void>
+  // comprovante opcional, anexado ao pagamento depois de registrá-lo
+  onSubmit: (values: PagamentoFormValues, comprovante: File | null) => Promise<void>
   saving: boolean
 }
 
 export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, saving }: Props) {
   const [destino, setDestino] = useState<Destino>('quitacao')
   const [opcaoNegociado, setOpcaoNegociado] = useState<OpcaoNegociado>('parcela')
+  const [comprovante, setComprovante] = useState<File | null>(null)
+  const comprovanteRef = useRef<HTMLInputElement>(null)
 
   const form = useForm<PagamentoFormValues>({
     resolver: zodResolver(schema),
@@ -141,6 +145,7 @@ export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, sav
     const sugereParcela = !!parcela && parcela.valor < r.total - 0.005
     setDestino('quitacao')
     setOpcaoNegociado(sugereParcela ? 'parcela' : 'total')
+    setComprovante(null)
     form.reset({
       destino: 'quitacao',
       valor: sugereParcela ? parcela!.valor : r.total,
@@ -294,7 +299,7 @@ export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, sav
           </div>
         </div>
 
-        <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
+        <form onSubmit={form.handleSubmit(v => onSubmit(v, comprovante))} className="flex flex-col gap-4">
           {r.negociadoComValor && temOpcaoParcela && (
             <div className="flex flex-col gap-1.5">
               <Label style={rowStyle}>O que o cliente está pagando</Label>
@@ -406,6 +411,47 @@ export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, sav
               {...form.register('observacoes')}
               style={inputStyle}
             />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label style={rowStyle}>Comprovante (opcional)</Label>
+            <input
+              ref={comprovanteRef}
+              type="file"
+              accept="image/*,application/pdf"
+              className="hidden"
+              onChange={ev => {
+                const [file] = filtrarArquivosValidos(ev.target.files ?? [])
+                ev.target.value = ''
+                if (file) setComprovante(file)
+              }}
+            />
+            {comprovante ? (
+              <div className="flex items-center gap-2 rounded-lg border px-3 py-2" style={{ borderColor: 'var(--border)' }}>
+                <Paperclip className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-2, #00e5cc)' }} />
+                <span className="text-xs flex-1 min-w-0 truncate" style={{ color: 'var(--foreground)' }}>{comprovante.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setComprovante(null)}
+                  title="Tirar comprovante"
+                  className="shrink-0 p-0.5 rounded hover:bg-destructive/10"
+                  style={{ color: 'var(--muted-foreground)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => comprovanteRef.current?.click()}
+                className="gap-1.5 self-start"
+                style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
+              >
+                <Paperclip className="w-3.5 h-3.5" /> Anexar comprovante
+              </Button>
+            )}
           </div>
 
           <DialogFooter>
