@@ -104,6 +104,17 @@ export interface AnotacaoEmprestimo {
   created_at: string
 }
 
+export interface ComprovantePagamento {
+  id: string
+  owner_id: string
+  emprestimo_id: string
+  // pagamento a que se refere; null = comprovante avulso do empréstimo
+  pagamento_id: string | null
+  // caminho do arquivo no bucket 'comprovantes-pagamento' (não é URL pública)
+  arquivo_path: string
+  created_at: string
+}
+
 export type ChequeStatus = 'a_compensar' | 'compensado' | 'devolvido'
 
 export interface Cheque {
@@ -127,4 +138,12 @@ export interface Cheque {
 
 export interface ChequeComCliente extends Cheque {
   cliente: { nome: string; telefone: string | null } | null
+}
+
+export interface AnotacaoCheque {
+  id: string
+  owner_id: string
+  cheque_id: string
+  texto: string
+  created_at: string
 }

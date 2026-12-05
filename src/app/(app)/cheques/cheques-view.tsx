@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { queryKeys, fetchCheques, fetchClientes } from '@/lib/queries'
+import { queryKeys, fetchCheques, fetchClientes, fetchAnotacoesCheque } from '@/lib/queries'
 import { createClient } from '@/lib/supabase/client'
 import { formatBRL, formatDate } from '@/lib/format'
 import { toast } from 'sonner'
@@ -15,6 +15,7 @@ import { ChequeFotoDialog } from '@/components/cheque-foto'
 import { enviarFotoCheque, removerFotoCheque } from '@/lib/fotos-cheque'
 import { ClienteChequeCard, type ClienteChequeStats } from '@/components/cliente-cheque-card'
 import { ClienteAvatar } from '@/components/cliente-avatar'
+import { AnotacoesSection } from '@/components/anotacoes-section'
 import {
   hojeLocal,
   jurosCheque,
@@ -41,7 +42,7 @@ import {
   DollarSign,
   ImageIcon,
 } from 'lucide-react'
-import type { Cheque, ChequeComCliente, ChequeStatus, Cliente } from '@/lib/types'
+import type { AnotacaoCheque, Cheque, ChequeComCliente, ChequeStatus, Cliente } from '@/lib/types'
 
 type Filtro = 'abertos' | 'compensados' | 'todos'
 
@@ -51,9 +52,10 @@ const PRIORIDADE_SITUACAO: SituacaoCheque[] = ['devolvido', 'vencido', 'vence_ho
 interface Props {
   initialCheques: ChequeComCliente[]
   initialClientes: Cliente[]
+  initialAnotacoes: AnotacaoCheque[]
 }
 
-export function ChequesView({ initialCheques, initialClientes }: Props) {
+export function ChequesView({ initialCheques, initialClientes, initialAnotacoes }: Props) {
   const queryClient = useQueryClient()
   const hoje = hojeLocal()
 
@@ -76,6 +78,18 @@ export function ChequesView({ initialCheques, initialClientes }: Props) {
     queryFn: fetchClientes,
     initialData: initialClientes,
   })
+
+  const { data: anotacoes = [] } = useQuery({
+    queryKey: queryKeys.anotacoesCheque(),
+    queryFn: fetchAnotacoesCheque,
+    initialData: initialAnotacoes,
+  })
+
+  const anotacoesPorCheque = useMemo(() => {
+    const map: Record<string, AnotacaoCheque[]> = {}
+    for (const a of anotacoes) (map[a.cheque_id] ??= []).push(a)
+    return map
+  }, [anotacoes])
 
   const abertos = useMemo(() => cheques.filter(c => c.status !== 'compensado'), [cheques])
 
@@ -256,6 +270,26 @@ export function ChequesView({ initialCheques, initialClientes }: Props) {
     },
     onError: (err: Error) => toast.error('Erro ao excluir: ' + err.message),
   })
+
+  // ── Anotações (otimista via setQueryData, igual empréstimos) ──
+  async function handleAddAnotacao(chequeId: string, texto: string) {
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { toast.error('Sessão expirada, entre novamente'); return }
+    const { data: nova, error } = await supabase
+      .from('anotacoes_cheque')
+      .insert({ owner_id: user.id, cheque_id: chequeId, texto })
+      .select()
+      .single()
+    if (error || !nova) { toast.error('Erro ao adicionar anotação: ' + (error?.message ?? 'erro desconhecido')); return }
+    queryClient.setQueryData<AnotacaoCheque[]>(queryKeys.anotacoesCheque(), old => [nova as AnotacaoCheque, ...(old ?? [])])
+  }
+
+  async function handleDeleteAnotacao(id: string) {
+    const { error } = await createClient().from('anotacoes_cheque').delete().eq('id', id)
+    if (error) { toast.error('Erro ao excluir anotação: ' + error.message); return }
+    queryClient.setQueryData<AnotacaoCheque[]>(queryKeys.anotacoesCheque(), old => (old ?? []).filter(a => a.id !== id))
+  }
 
   function abrirNovo() {
     setEditando(null)
@@ -469,6 +503,9 @@ export function ChequesView({ initialCheques, initialClientes }: Props) {
               key={c.id}
               cheque={c}
               hoje={hoje}
+              anotacoes={anotacoesPorCheque[c.id] ?? []}
+              onAddAnotacao={texto => handleAddAnotacao(c.id, texto)}
+              onDeleteAnotacao={handleDeleteAnotacao}
               busy={statusMutation.isPending}
               onEdit={() => { setEditando(c); setDialogAberto(true) }}
               onDelete={async () => { await deleteMutation.mutateAsync(c).catch(() => {}) }}
@@ -493,6 +530,9 @@ function tituloCheque(c: Pick<Cheque, 'banco' | 'numero'>): string {
 interface ChequeCardProps {
   cheque: ChequeComCliente
   hoje: string
+  anotacoes: AnotacaoCheque[]
+  onAddAnotacao: (texto: string) => Promise<void>
+  onDeleteAnotacao: (id: string) => Promise<void>
   busy: boolean
   onEdit: () => void
   onDelete: () => Promise<void>
@@ -502,7 +542,7 @@ interface ChequeCardProps {
   onReabrir: () => void
 }
 
-function ChequeCard({ cheque: c, hoje, busy, onEdit, onDelete, onVerFoto, onCompensar, onDevolvido, onReabrir }: ChequeCardProps) {
+function ChequeCard({ cheque: c, hoje, anotacoes, onAddAnotacao, onDeleteAnotacao, busy, onEdit, onDelete, onVerFoto, onCompensar, onDevolvido, onReabrir }: ChequeCardProps) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -643,6 +683,8 @@ function ChequeCard({ cheque: c, hoje, busy, onEdit, onDelete, onVerFoto, onComp
           </>
         )}
       </div>
+
+      <AnotacoesSection anotacoes={anotacoes} onAdd={onAddAnotacao} onDelete={onDeleteAnotacao} />
     </div>
   )
 }

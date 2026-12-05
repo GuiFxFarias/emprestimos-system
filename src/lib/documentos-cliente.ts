@@ -45,7 +45,7 @@ export function validarArquivoDocumento(file: File): string | null {
   return 'Envie uma foto ou um PDF'
 }
 
-function extensao(blob: Blob): string {
+export function extensaoArquivo(blob: Blob): string {
   if (blob.type === 'application/pdf') return 'pdf'
   if (blob.type === 'image/jpeg') return 'jpg'
   const ext = blob.type.split('/')[1]
@@ -61,7 +61,7 @@ export async function enviarDocumentoCliente(
   file: File,
 ): Promise<string> {
   const blob = file.type === 'application/pdf' ? file : await comprimirFoto(file)
-  const path = `${ownerId}/${clienteId}/${tipo}-${Date.now()}.${extensao(blob)}`
+  const path = `${ownerId}/${clienteId}/${tipo}-${Date.now()}.${extensaoArquivo(blob)}`
   const supabase = createClient()
   const { error } = await supabase.storage
     .from(BUCKET_DOCUMENTOS_CLIENTE)

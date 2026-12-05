@@ -24,10 +24,18 @@ import { NovoEmprestimoDialog, type EmprestimoFormValues } from '@/components/em
 import { PagamentoDialog, type PagamentoFormValues, calcularRestantes } from '@/components/pagamento-dialog'
 import { EditarEmprestimoDialog, type EditEmprestimoFormValues } from '@/components/editar-emprestimo-dialog'
 import { ClienteAvatar } from '@/components/cliente-avatar'
+import { ArquivoDialog, type ArquivoAberto } from '@/components/arquivo-dialog'
+import {
+  BUCKET_COMPROVANTES,
+  anexarComprovante,
+  excluirComprovante,
+  caminhosComprovantesDoEmprestimo,
+  removerArquivosComprovante,
+} from '@/lib/comprovantes'
 import { HandCoins, Plus, ArrowLeft, Search } from 'lucide-react'
 import { hojeLocal } from '@/lib/cheques'
 import { proximaParcelaNegociado } from '@/lib/negociado'
-import type { EmprestimoCalculado, Cliente, Configuracoes, AnotacaoEmprestimo } from '@/lib/types'
+import type { EmprestimoCalculado, Cliente, Configuracoes, AnotacaoEmprestimo, ComprovantePagamento } from '@/lib/types'
 
 // data local (toISOString é UTC — depois das 21h já seria "amanhã")
 const HOJE = hojeLocal()
@@ -47,6 +55,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
   const [openNovo, setOpenNovo] = useState(false)
   const [pagamentoEmp, setPagamentoEmp] = useState<EmprestimoCalculado | null>(null)
   const [editandoEmp, setEditandoEmp] = useState<EmprestimoCalculado | null>(null)
+  const [vendoComprovante, setVendoComprovante] = useState<ArquivoAberto | null>(null)
 
   // ── Queries ───────────────────────────────────────────────────
   const { data: clientes = [], isLoading: loadingClientes } = useQuery({
@@ -201,7 +210,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
   })
 
   const pagamentoMutation = useMutation({
-    mutationFn: async (values: PagamentoFormValues) => {
+    mutationFn: async ({ values, comprovante }: { values: PagamentoFormValues; comprovante: File | null }) => {
       if (!pagamentoEmp) return
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
@@ -216,7 +225,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         : values.destino === 'quitacao'
       const tipo = quitaTudo ? 'quitacao' : 'parcial'
 
-      const { error: pagError } = await supabase.from('pagamentos').insert({
+      const { data: pag, error: pagError } = await supabase.from('pagamentos').insert({
         owner_id: user!.id,
         emprestimo_id: pagamentoEmp.id,
         valor: values.valor,
@@ -224,8 +233,8 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         tipo,
         destino: values.destino,
         observacoes: values.observacoes || null,
-      })
-      if (pagError) throw new Error(pagError.message)
+      }).select('id').single()
+      if (pagError || !pag) throw new Error(pagError?.message ?? 'Erro desconhecido')
 
       if (quitaTudo) {
         const { error: updError } = await supabase.from('emprestimos').update({
@@ -235,15 +244,29 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         }).eq('id', pagamentoEmp.id)
         if (updError) throw new Error(updError.message)
       }
-      return { quitaTudo }
+
+      // o pagamento já está salvo: se o comprovante falhar, avisa e deixa
+      // anexar depois pelo Histórico
+      let comprovanteFalhou = false
+      if (comprovante) {
+        try {
+          await anexarComprovante(user!.id, pagamentoEmp.id, pag.id, comprovante)
+        } catch {
+          comprovanteFalhou = true
+        }
+      }
+      return { quitaTudo, comprovanteFalhou }
     },
-    onSuccess: (result, values) => {
+    onSuccess: (result, { values }) => {
       const msgs: Record<string, string> = {
         principal: 'Pagamento do principal registrado!',
         juros: 'Pagamento dos juros registrado!',
         atraso: 'Pagamento da mora registrado!',
       }
       toast.success(result?.quitaTudo ? 'Empréstimo quitado!' : (msgs[values.destino] ?? 'Pagamento registrado!'))
+      if (result?.comprovanteFalhou) {
+        toast.warning('O comprovante não foi enviado. Anexe de novo pelo Histórico do empréstimo.')
+      }
       setPagamentoEmp(null)
       invalidateAll()
     },
@@ -253,8 +276,11 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
   const deleteEmprestimoMutation = useMutation({
     mutationFn: async (empId: string) => {
       const supabase = createClient()
+      // os registros dos comprovantes somem em cascata; os arquivos não
+      const arquivos = await caminhosComprovantesDoEmprestimo(empId)
       const { error } = await supabase.from('emprestimos').delete().eq('id', empId)
       if (error) throw new Error(error.message)
+      await removerArquivosComprovante(arquivos)
     },
     onSuccess: () => {
       toast.success('Empréstimo excluído!')
@@ -349,6 +375,65 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
     }
   }
 
+  // ── Comprovantes ──────────────────────────────────────────────
+  async function handleAnexarComprovantes(empId: string, files: File[], pagamentoId: string | null) {
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { toast.error('Sessão expirada, entre novamente'); return }
+
+    const novos: ComprovantePagamento[] = []
+    let falhas = 0
+    // um de cada vez: celular com 3G não aguenta 20 uploads em paralelo
+    for (const file of files) {
+      try {
+        novos.push(await anexarComprovante(user.id, empId, pagamentoId, file))
+      } catch {
+        falhas++
+      }
+    }
+
+    if (novos.length > 0) {
+      toast.success(novos.length === 1 ? 'Comprovante anexado!' : `${novos.length} comprovantes anexados!`)
+      if (selectedClienteId) {
+        queryClient.setQueryData<ClienteDetailData>(
+          queryKeys.clienteDetail(selectedClienteId),
+          old => old && {
+            ...old,
+            comprovantesPorEmp: {
+              ...old.comprovantesPorEmp,
+              [empId]: [...(old.comprovantesPorEmp[empId] ?? []), ...novos],
+            },
+          }
+        )
+      }
+    }
+    if (falhas > 0) {
+      toast.error(falhas === 1 ? 'Um comprovante não foi enviado. Tente de novo.' : `${falhas} comprovantes não foram enviados. Tente de novo.`)
+    }
+  }
+
+  async function handleExcluirComprovante(c: ComprovantePagamento) {
+    try {
+      await excluirComprovante(c)
+    } catch (err) {
+      toast.error('Erro ao excluir comprovante: ' + (err as Error).message)
+      return
+    }
+    toast.success('Comprovante excluído')
+    if (selectedClienteId) {
+      queryClient.setQueryData<ClienteDetailData>(
+        queryKeys.clienteDetail(selectedClienteId),
+        old => old && {
+          ...old,
+          comprovantesPorEmp: {
+            ...old.comprovantesPorEmp,
+            [c.emprestimo_id]: (old.comprovantesPorEmp[c.emprestimo_id] ?? []).filter(x => x.id !== c.id),
+          },
+        }
+      )
+    }
+  }
+
   // ── CLIENT LIST VIEW ──────────────────────────────────────────
   if (!selectedClienteId) {
     return (
@@ -421,6 +506,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
   const emprestimos = detail?.emprestimos ?? []
   const pagamentosPorEmp = detail?.pagamentosPorEmp ?? {}
   const anotacoesPorEmp = detail?.anotacoesPorEmp ?? {}
+  const comprovantesPorEmp = detail?.comprovantesPorEmp ?? {}
 
   const sorted = [...emprestimos].sort((a, b) => {
     const priority = (e: EmprestimoCalculado) => {
@@ -507,11 +593,15 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
               e={e}
               pagamentos={pagamentosPorEmp[e.id] ?? []}
               anotacoes={anotacoesPorEmp[e.id] ?? []}
+              comprovantes={comprovantesPorEmp[e.id] ?? []}
               onPagamento={() => setPagamentoEmp(e)}
               onEdit={() => setEditandoEmp(e)}
               onDelete={async () => { deleteEmprestimoMutation.mutate(e.id) }}
               onAddAnotacao={texto => handleAddAnotacao(e.id, texto)}
               onDeleteAnotacao={anotId => handleDeleteAnotacao(anotId, e.id)}
+              onAnexarComprovantes={(files, pagamentoId) => handleAnexarComprovantes(e.id, files, pagamentoId)}
+              onExcluirComprovante={handleExcluirComprovante}
+              onVerComprovante={(c, titulo) => setVendoComprovante({ path: c.arquivo_path, titulo })}
               hoje={HOJE}
             />
           ))}
@@ -532,7 +622,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         emprestimo={pagamentoEmp}
         pagamentos={pagamentoEmp ? (pagamentosPorEmp[pagamentoEmp.id] ?? []) : []}
         onClose={() => setPagamentoEmp(null)}
-        onSubmit={async v => { pagamentoMutation.mutate(v) }}
+        onSubmit={async (values, comprovante) => { pagamentoMutation.mutate({ values, comprovante }) }}
         saving={pagamentoMutation.isPending}
       />
 
@@ -541,6 +631,12 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         onClose={() => setEditandoEmp(null)}
         onSubmit={async v => { editEmprestimoMutation.mutate(v) }}
         saving={editEmprestimoMutation.isPending}
+      />
+
+      <ArquivoDialog
+        bucket={BUCKET_COMPROVANTES}
+        arquivo={vendoComprovante}
+        onClose={() => setVendoComprovante(null)}
       />
     </div>
   )

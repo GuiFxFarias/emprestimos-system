@@ -117,6 +117,26 @@ create table if not exists public.cheques (
   updated_at        timestamptz not null default now()
 );
 
+-- 3.7 Anotações de cheque (igual anotacoes_emprestimo)
+create table if not exists public.anotacoes_cheque (
+  id          uuid primary key default uuid_generate_v4(),
+  owner_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  cheque_id   uuid not null references public.cheques(id) on delete cascade,
+  texto       text not null check (char_length(trim(texto)) > 0),
+  created_at  timestamptz not null default now()
+);
+
+-- 3.8 Comprovantes de pagamento: vários por empréstimo, cada um
+-- opcionalmente ligado a um pagamento (null = comprovante avulso)
+create table if not exists public.comprovantes_pagamento (
+  id             uuid primary key default uuid_generate_v4(),
+  owner_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  emprestimo_id  uuid not null references public.emprestimos(id) on delete cascade,
+  pagamento_id   uuid references public.pagamentos(id) on delete set null,
+  arquivo_path   text not null,  -- caminho no bucket 'comprovantes-pagamento'
+  created_at     timestamptz not null default now()
+);
+
 -- 4) ÍNDICES --------------------------------------------------
 create index if not exists idx_clientes_owner     on public.clientes(owner_id);
 create index if not exists idx_emprestimos_owner   on public.emprestimos(owner_id);
@@ -129,6 +149,11 @@ create index if not exists idx_anotacoes_emp       on public.anotacoes_emprestim
 create index if not exists idx_cheques_owner       on public.cheques(owner_id);
 create index if not exists idx_cheques_cliente     on public.cheques(cliente_id);
 create index if not exists idx_cheques_vencimento  on public.cheques(data_vencimento);
+create index if not exists idx_anot_cheque_owner   on public.anotacoes_cheque(owner_id);
+create index if not exists idx_anot_cheque_cheque  on public.anotacoes_cheque(cheque_id);
+create index if not exists idx_comprovantes_owner  on public.comprovantes_pagamento(owner_id);
+create index if not exists idx_comprovantes_emp    on public.comprovantes_pagamento(emprestimo_id);
+create index if not exists idx_comprovantes_pag    on public.comprovantes_pagamento(pagamento_id);
 
 -- 5) VIEW DE CÁLCULO -----------------------------------------
 -- 'negociado' com data_negociacao preenchida congela juros/mora/atraso
@@ -263,6 +288,8 @@ alter table public.emprestimos   enable row level security;
 alter table public.pagamentos    enable row level security;
 alter table public.anotacoes_emprestimo enable row level security;
 alter table public.cheques       enable row level security;
+alter table public.anotacoes_cheque       enable row level security;
+alter table public.comprovantes_pagamento enable row level security;
 
 create policy "clientes_select_own" on public.clientes for select using (owner_id = auth.uid());
 create policy "clientes_insert_own" on public.clientes for insert with check (owner_id = auth.uid());
@@ -290,6 +317,14 @@ create policy "cheq_select_own" on public.cheques for select using (owner_id = a
 create policy "cheq_insert_own" on public.cheques for insert with check (owner_id = auth.uid());
 create policy "cheq_update_own" on public.cheques for update using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 create policy "cheq_delete_own" on public.cheques for delete using (owner_id = auth.uid());
+
+create policy "anot_cheque_select_own" on public.anotacoes_cheque for select using (owner_id = auth.uid());
+create policy "anot_cheque_insert_own" on public.anotacoes_cheque for insert with check (owner_id = auth.uid());
+create policy "anot_cheque_delete_own" on public.anotacoes_cheque for delete using (owner_id = auth.uid());
+
+create policy "comp_select_own" on public.comprovantes_pagamento for select using (owner_id = auth.uid());
+create policy "comp_insert_own" on public.comprovantes_pagamento for insert with check (owner_id = auth.uid());
+create policy "comp_delete_own" on public.comprovantes_pagamento for delete using (owner_id = auth.uid());
 
 -- 7) TRIGGERS -------------------------------------------------
 
@@ -418,6 +453,36 @@ create policy "documentos_clientes_update_own" on storage.objects
 create policy "documentos_clientes_delete_own" on storage.objects
   for delete using (
     bucket_id = 'documentos-clientes'
+    and auth.uid()::text = (storage.foldername(name))[1]
+  );
+
+-- Bucket privado para comprovantes de pagamento dos empréstimos
+-- (owner_id/emprestimo_id/timestamp.ext)
+insert into storage.buckets (id, name, public)
+values ('comprovantes-pagamento', 'comprovantes-pagamento', false)
+on conflict (id) do nothing;
+
+create policy "comprovantes_pagamento_select_own" on storage.objects
+  for select using (
+    bucket_id = 'comprovantes-pagamento'
+    and auth.uid()::text = (storage.foldername(name))[1]
+  );
+
+create policy "comprovantes_pagamento_insert_own" on storage.objects
+  for insert with check (
+    bucket_id = 'comprovantes-pagamento'
+    and auth.uid()::text = (storage.foldername(name))[1]
+  );
+
+create policy "comprovantes_pagamento_update_own" on storage.objects
+  for update using (
+    bucket_id = 'comprovantes-pagamento'
+    and auth.uid()::text = (storage.foldername(name))[1]
+  );
+
+create policy "comprovantes_pagamento_delete_own" on storage.objects
+  for delete using (
+    bucket_id = 'comprovantes-pagamento'
     and auth.uid()::text = (storage.foldername(name))[1]
   );
 
