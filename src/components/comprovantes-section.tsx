@@ -34,9 +34,11 @@ interface Props {
   onAnexar: (files: File[]) => Promise<void>
   onExcluir: (c: ComprovantePagamento) => Promise<void>
   onVer: (c: ComprovantePagamento, titulo: string) => void
+  podeAnexar?: boolean
+  podeExcluir?: boolean
 }
 
-export function ComprovantesSection({ comprovantes, pagamentosRef, onAnexar, onExcluir, onVer }: Props) {
+export function ComprovantesSection({ comprovantes, pagamentosRef, onAnexar, onExcluir, onVer, podeAnexar = true, podeExcluir = true }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [enviando, setEnviando] = useState(false)
   const [verTodos, setVerTodos] = useState(false)
@@ -85,19 +87,21 @@ export function ComprovantesSection({ comprovantes, pagamentosRef, onAnexar, onE
             Comprovantes {comprovantes.length > 0 && `(${comprovantes.length})`}
           </span>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={enviando}
-          onClick={() => inputRef.current?.click()}
-          className="h-7 px-2.5 text-xs gap-1"
-          style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
-        >
-          {enviando
-            ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Enviando...</>
-            : <><Paperclip className="w-3.5 h-3.5" /> Anexar</>}
-        </Button>
+        {podeAnexar && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={enviando}
+            onClick={() => inputRef.current?.click()}
+            className="h-7 px-2.5 text-xs gap-1"
+            style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
+          >
+            {enviando
+              ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Enviando...</>
+              : <><Paperclip className="w-3.5 h-3.5" /> Anexar</>}
+          </Button>
+        )}
       </div>
 
       {comprovantes.length === 0 ? (
@@ -149,7 +153,7 @@ export function ComprovantesSection({ comprovantes, pagamentosRef, onAnexar, onE
                       Não
                     </Button>
                   </div>
-                ) : (
+                ) : podeExcluir && (
                   <button
                     type="button"
                     onClick={() => setConfirmId(c.id)}

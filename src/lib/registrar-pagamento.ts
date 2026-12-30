@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { anexarComprovante } from '@/lib/comprovantes'
+import { getContaId } from '@/lib/conta'
 import { calcularRestantes, type PagamentoFormValues } from '@/components/pagamento-dialog'
 import type { EmprestimoCalculado, Pagamento } from '@/lib/types'
 
@@ -50,7 +51,7 @@ export async function registrarPagamento(
   let comprovanteFalhou = false
   if (comprovante) {
     try {
-      await anexarComprovante(user!.id, emprestimo.id, pag.id, comprovante)
+      await anexarComprovante(await getContaId(user!.id), emprestimo.id, pag.id, comprovante)
     } catch {
       comprovanteFalhou = true
     }

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [isSignUp, setIsSignUp] = useState(false)
+  const queryClient = useQueryClient()
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -22,17 +23,12 @@ export default function LoginPage() {
     const supabase = createClient()
 
     try {
-      if (isSignUp) {
-        const { error } = await supabase.auth.signUp({ email, password })
-        if (error) throw error
-        toast.success('Conta criada! Verifique seu email ou faça login.')
-        setIsSignUp(false)
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password })
-        if (error) throw error
-        router.push('/dashboard')
-        router.refresh()
-      }
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) throw error
+      // limpa o que tenha ficado em cache de outro usuário neste navegador
+      queryClient.clear()
+      router.push('/dashboard')
+      router.refresh()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro desconhecido'
       toast.error(msg)
@@ -51,7 +47,7 @@ export default function LoginPage() {
           Gestão de Empréstimos
         </h1>
         <p style={{ color: 'var(--muted-foreground)' }} className="text-sm text-center">
-          {isSignUp ? 'Crie sua conta para começar' : 'Entre na sua conta'}
+          Entre na sua conta
         </p>
       </div>
 
@@ -79,7 +75,7 @@ export default function LoginPage() {
               value={password}
               onChange={e => setPassword(e.target.value)}
               required
-              autoComplete={isSignUp ? 'new-password' : 'current-password'}
+              autoComplete="current-password"
               style={{ background: 'var(--input)', borderColor: 'var(--border)', color: 'var(--foreground)' }}
             />
           </div>
@@ -89,21 +85,9 @@ export default function LoginPage() {
             className="w-full font-semibold mt-2"
             style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
           >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : isSignUp ? 'Criar conta' : 'Entrar'}
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Entrar'}
           </Button>
         </form>
-
-        <p className="text-center text-sm mt-4" style={{ color: 'var(--muted-foreground)' }}>
-          {isSignUp ? 'Já tem conta?' : 'Não tem conta?'}{' '}
-          <button
-            type="button"
-            onClick={() => setIsSignUp(!isSignUp)}
-            className="font-medium underline"
-            style={{ color: 'var(--primary)' }}
-          >
-            {isSignUp ? 'Entrar' : 'Criar conta'}
-          </button>
-        </p>
       </div>
     </div>
   )

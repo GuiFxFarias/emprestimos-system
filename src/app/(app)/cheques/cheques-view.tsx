@@ -6,6 +6,8 @@ import { queryKeys, fetchCheques, fetchClientes, fetchAnotacoesCheque } from '@/
 import { createClient } from '@/lib/supabase/client'
 import { formatBRL, formatDate } from '@/lib/format'
 import { toast } from 'sonner'
+import { useAcesso } from '@/components/acesso-provider'
+import { getContaId } from '@/lib/conta'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -57,6 +59,7 @@ interface Props {
 
 export function ChequesView({ initialCheques, initialClientes, initialAnotacoes }: Props) {
   const queryClient = useQueryClient()
+  const { pode } = useAcesso()
   const hoje = hojeLocal()
 
   const [search, setSearch] = useState('')
@@ -185,6 +188,7 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Sessão expirada, entre novamente')
+      const contaId = await getContaId(user.id)
       const payload = {
         cliente_id: values.cliente_id,
         valor: values.valor,
@@ -198,7 +202,7 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
       if (editando) {
         const fotoAntiga = editando.foto_url
         let foto_url = fotoAntiga
-        if (foto.tipo === 'nova') foto_url = await enviarFotoCheque(user.id, editando.id, foto.arquivo)
+        if (foto.tipo === 'nova') foto_url = await enviarFotoCheque(contaId, editando.id, foto.arquivo)
         if (foto.tipo === 'remover') foto_url = null
         const { error } = await supabase.from('cheques').update({ ...payload, foto_url }).eq('id', editando.id)
         if (error) {
@@ -220,7 +224,7 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
 
       // o cheque já está salvo: se a foto falhar, avisa e deixa anexar depois pelo "editar"
       try {
-        const foto_url = await enviarFotoCheque(user.id, novo.id, foto.arquivo)
+        const foto_url = await enviarFotoCheque(contaId, novo.id, foto.arquivo)
         const { error: errFoto } = await supabase.from('cheques').update({ foto_url }).eq('id', novo.id)
         if (errFoto) { await removerFotoCheque(foto_url); throw errFoto }
         return { fotoFalhou: false }
@@ -339,15 +343,17 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
             <Receipt className="w-6 h-6" style={{ color: 'var(--primary)' }} />
             <h1 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Cheques</h1>
           </div>
-          <Button
-            onClick={abrirNovo}
-            size="sm"
-            className="gap-2 font-semibold"
-            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Novo cheque</span>
-          </Button>
+          {pode('cheques.criar') && (
+            <Button
+              onClick={abrirNovo}
+              size="sm"
+              className="gap-2 font-semibold"
+              style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">Novo cheque</span>
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-6">
@@ -391,7 +397,7 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
             <p style={{ color: 'var(--muted-foreground)' }}>
               {search ? 'Nenhum cliente encontrado' : 'Nenhum cheque cadastrado'}
             </p>
-            {!search && (
+            {!search && pode('cheques.criar') && (
               <Button
                 onClick={abrirNovo}
                 variant="outline" size="sm"
@@ -454,15 +460,17 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
             </>
           )}
         </div>
-        <Button
-          onClick={abrirNovo}
-          size="sm"
-          className="gap-2 font-semibold shrink-0"
-          style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Novo cheque</span>
-        </Button>
+        {pode('cheques.criar') && (
+          <Button
+            onClick={abrirNovo}
+            size="sm"
+            className="gap-2 font-semibold shrink-0"
+            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Novo cheque</span>
+          </Button>
+        )}
       </div>
 
       <div className="flex rounded-xl p-1 gap-1 mb-4 sm:w-fit" style={{ background: 'var(--muted)' }}>
@@ -486,7 +494,7 @@ export function ChequesView({ initialCheques, initialClientes, initialAnotacoes 
           <p style={{ color: 'var(--muted-foreground)' }}>
             {filtro === 'compensados' ? 'Nenhum cheque compensado ainda' : filtro === 'abertos' ? 'Nenhum cheque em aberto' : 'Nenhum cheque para este cliente'}
           </p>
-          {filtro !== 'compensados' && (
+          {filtro !== 'compensados' && pode('cheques.criar') && (
             <Button
               onClick={abrirNovo}
               variant="outline" size="sm"
@@ -545,6 +553,7 @@ interface ChequeCardProps {
 function ChequeCard({ cheque: c, hoje, anotacoes, onAddAnotacao, onDeleteAnotacao, busy, onEdit, onDelete, onVerFoto, onCompensar, onDevolvido, onReabrir }: ChequeCardProps) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const { pode } = useAcesso()
 
   const situacao = situacaoCheque(c, hoje)
   const info = SITUACAO_CHEQUE_INFO[situacao]
@@ -640,21 +649,25 @@ function ChequeCard({ cheque: c, hoje, anotacoes, onAddAnotacao, onDeleteAnotaca
           </>
         ) : (
           <>
-            <Button size="icon" variant="ghost" onClick={() => setConfirmDelete(true)}
-              className={`${iconBtn} hover:bg-destructive/10`} style={mutedStyle} title="Excluir">
-              <Trash2 className="w-3.5 h-3.5" />
-            </Button>
-            <Button size="icon" variant="ghost" onClick={onEdit}
-              className={`${iconBtn} hover:bg-primary/10`} style={mutedStyle} title="Editar">
-              <Pencil className="w-3.5 h-3.5" />
-            </Button>
+            {pode('cheques.excluir') && (
+              <Button size="icon" variant="ghost" onClick={() => setConfirmDelete(true)}
+                className={`${iconBtn} hover:bg-destructive/10`} style={mutedStyle} title="Excluir">
+                <Trash2 className="w-3.5 h-3.5" />
+              </Button>
+            )}
+            {pode('cheques.editar') && (
+              <Button size="icon" variant="ghost" onClick={onEdit}
+                className={`${iconBtn} hover:bg-primary/10`} style={mutedStyle} title="Editar">
+                <Pencil className="w-3.5 h-3.5" />
+              </Button>
+            )}
             {c.foto_url && (
               <Button size="sm" variant="outline" onClick={onVerFoto}
                 className="h-7 px-2.5 text-xs gap-1" style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}>
                 <ImageIcon className="w-3.5 h-3.5" /> Foto
               </Button>
             )}
-            {c.status === 'compensado' ? (
+            {pode('cheques.editar') && (c.status === 'compensado' ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={onReabrir}
                 className="h-7 px-2.5 text-xs gap-1" style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}>
                 <Undo2 className="w-3.5 h-3.5" /> Desfazer compensação
@@ -679,12 +692,12 @@ function ChequeCard({ cheque: c, hoje, anotacoes, onAddAnotacao, onDeleteAnotaca
                   <CheckCircle2 className="w-3.5 h-3.5" /> Compensado
                 </Button>
               </>
-            )}
+            ))}
           </>
         )}
       </div>
 
-      <AnotacoesSection anotacoes={anotacoes} onAdd={onAddAnotacao} onDelete={onDeleteAnotacao} />
+      <AnotacoesSection anotacoes={anotacoes} onAdd={onAddAnotacao} onDelete={onDeleteAnotacao} podeEditar={pode('cheques.editar')} />
     </div>
   )
 }

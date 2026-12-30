@@ -15,6 +15,8 @@ import {
 import { createClient } from '@/lib/supabase/client'
 import { formatBRL } from '@/lib/format'
 import { toast } from 'sonner'
+import { useAcesso } from '@/components/acesso-provider'
+import { getContaId } from '@/lib/conta'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -53,6 +55,7 @@ interface Props {
 
 export function EmprestimosView({ initialClientes, initialEmprestimos, initialConfig, initialPagamentos, initialClienteId, destaqueEmprestimoId }: Props) {
   const queryClient = useQueryClient()
+  const { pode } = useAcesso()
 
   const [search, setSearch] = useState('')
   const [selectedClienteId, setSelectedClienteId] = useState<string | null>(initialClienteId)
@@ -344,12 +347,13 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) { toast.error('Sessão expirada, entre novamente'); return }
 
+    const contaId = await getContaId(user.id)
     const novos: ComprovantePagamento[] = []
     let falhas = 0
     // um de cada vez: celular com 3G não aguenta 20 uploads em paralelo
     for (const file of files) {
       try {
-        novos.push(await anexarComprovante(user.id, empId, pagamentoId, file))
+        novos.push(await anexarComprovante(contaId, empId, pagamentoId, file))
       } catch {
         falhas++
       }
@@ -406,15 +410,17 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
             <HandCoins className="w-6 h-6" style={{ color: 'var(--primary)' }} />
             <h1 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Empréstimos</h1>
           </div>
-          <Button
-            onClick={() => setOpenNovo(true)}
-            size="sm"
-            className="gap-2 font-semibold"
-            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Novo</span>
-          </Button>
+          {pode('emprestimos.criar') && (
+            <Button
+              onClick={() => setOpenNovo(true)}
+              size="sm"
+              className="gap-2 font-semibold"
+              style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">Novo</span>
+            </Button>
+          )}
         </div>
 
         <div className="relative mb-4">
@@ -522,15 +528,17 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
             </>
           )}
         </div>
-        <Button
-          onClick={() => setOpenNovo(true)}
-          size="sm"
-          className="gap-2 font-semibold shrink-0"
-          style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Novo empréstimo</span>
-        </Button>
+        {pode('emprestimos.criar') && (
+          <Button
+            onClick={() => setOpenNovo(true)}
+            size="sm"
+            className="gap-2 font-semibold shrink-0"
+            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Novo empréstimo</span>
+          </Button>
+        )}
       </div>
 
       {loadingDetail ? (
@@ -543,13 +551,15 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         <div className="flex flex-col items-center justify-center py-16 gap-3">
           <HandCoins className="w-12 h-12" style={{ color: 'var(--muted-foreground)' }} />
           <p style={{ color: 'var(--muted-foreground)' }}>Nenhum empréstimo para este cliente</p>
-          <Button
-            onClick={() => setOpenNovo(true)}
-            variant="outline" size="sm"
-            style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
-          >
-            Criar primeiro empréstimo
-          </Button>
+          {pode('emprestimos.criar') && (
+            <Button
+              onClick={() => setOpenNovo(true)}
+              variant="outline" size="sm"
+              style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
+            >
+              Criar primeiro empréstimo
+            </Button>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-4">

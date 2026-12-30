@@ -15,11 +15,13 @@ interface Props {
   anotacoes: AnotacaoItem[]
   onAdd: (texto: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  // false = só leitura
+  podeEditar?: boolean
 }
 
 // Lista de anotações com data/hora + campo pra adicionar nova.
 // Usado no card do empréstimo e no card do cheque.
-export function AnotacoesSection({ anotacoes, onAdd, onDelete }: Props) {
+export function AnotacoesSection({ anotacoes, onAdd, onDelete, podeEditar = true }: Props) {
   const [nova, setNova] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -52,6 +54,7 @@ export function AnotacoesSection({ anotacoes, onAdd, onDelete }: Props) {
         </span>
       </div>
 
+      {podeEditar && (
       <div className="flex gap-2 mb-3">
         <Textarea
           rows={2}
@@ -74,6 +77,7 @@ export function AnotacoesSection({ anotacoes, onAdd, onDelete }: Props) {
           {salvando ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Salvar'}
         </Button>
       </div>
+      )}
 
       {ordenadas.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -94,18 +98,20 @@ export function AnotacoesSection({ anotacoes, onAdd, onDelete }: Props) {
                   })}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleDelete(a.id)}
-                disabled={deletingId === a.id}
-                className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10"
-                style={{ color: 'var(--destructive)' }}
-              >
-                {deletingId === a.id
-                  ? <Loader2 className="w-3 h-3 animate-spin" />
-                  : <Trash2 className="w-3 h-3" />
-                }
-              </button>
+              {podeEditar && (
+                <button
+                  type="button"
+                  onClick={() => handleDelete(a.id)}
+                  disabled={deletingId === a.id}
+                  className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10"
+                  style={{ color: 'var(--destructive)' }}
+                >
+                  {deletingId === a.id
+                    ? <Loader2 className="w-3 h-3 animate-spin" />
+                    : <Trash2 className="w-3 h-3" />
+                  }
+                </button>
+              )}
             </div>
           ))}
         </div>

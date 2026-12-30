@@ -5,6 +5,7 @@ import { addDays, differenceInCalendarDays, parseISO, format as formatDateFns } 
 import { Accordion, AccordionItem, AccordionTrigger, AccordionPanel } from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useAcesso } from '@/components/acesso-provider'
 import { AnotacoesSection } from '@/components/anotacoes-section'
 import { ComprovantesSection, filtrarArquivosValidos, type PagamentoRef } from '@/components/comprovantes-section'
 import { AlertCircle, CheckCircle2, Clock, CreditCard, TrendingUp, Pencil, Trash2, Loader2, Paperclip } from 'lucide-react'
@@ -63,6 +64,9 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
   const [enviandoPagamentoId, setEnviandoPagamentoId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deletingEmp, setDeletingEmp] = useState(false)
+
+  const { pode } = useAcesso()
+  const podeAnexar = pode('pagamentos.criar') || pode('emprestimos.editar')
 
   async function handleDelete() {
     setDeletingEmp(true)
@@ -388,25 +392,29 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
                 {quitado && <CheckCircle2 className="w-3 h-3 mr-1" />}
                 {situacaoLabel}
               </Badge>
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={() => setConfirmDelete(true)}
-                className="h-7 w-7 hover:bg-destructive/10"
-                style={{ color: 'var(--muted-foreground)' }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={onEdit}
-                className="h-7 w-7 hover:bg-primary/10"
-                style={{ color: 'var(--muted-foreground)' }}
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </Button>
-              {!quitado && (
+              {pode('emprestimos.excluir') && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setConfirmDelete(true)}
+                  className="h-7 w-7 hover:bg-destructive/10"
+                  style={{ color: 'var(--muted-foreground)' }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              )}
+              {pode('emprestimos.editar') && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={onEdit}
+                  className="h-7 w-7 hover:bg-primary/10"
+                  style={{ color: 'var(--muted-foreground)' }}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </Button>
+              )}
+              {!quitado && pode('pagamentos.criar') && (
                 <Button
                   size="sm"
                   onClick={onPagamento}
@@ -608,7 +616,7 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
                           <Paperclip className="w-3 h-3" />
                           {doPag.length > 1 ? doPag.length : 'Ver'}
                         </button>
-                      ) : (
+                      ) : podeAnexar && (
                         <button
                           type="button"
                           onClick={() => anexarNoPagamento(pagId)}
@@ -644,10 +652,12 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
         onAnexar={files => onAnexarComprovantes(files, null)}
         onExcluir={onExcluirComprovante}
         onVer={onVerComprovante}
+        podeAnexar={podeAnexar}
+        podeExcluir={pode('emprestimos.editar')}
       />
 
       {/* Anotações */}
-      <AnotacoesSection anotacoes={anotacoes} onAdd={onAddAnotacao} onDelete={onDeleteAnotacao} />
+      <AnotacoesSection anotacoes={anotacoes} onAdd={onAddAnotacao} onDelete={onDeleteAnotacao} podeEditar={pode('emprestimos.editar')} />
     </div>
   )
 })

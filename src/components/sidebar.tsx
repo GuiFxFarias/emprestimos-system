@@ -11,9 +11,13 @@ import {
   Receipt,
   TrendingUp,
   LogOut,
+  UserCog,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAcesso } from '@/components/acesso-provider';
+import { TELAS } from '@/lib/permissoes';
 
 const links = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -27,10 +31,18 @@ const links = [
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const { dono, pode } = useAcesso();
+  const visiveis = [
+    ...links.filter(l => TELAS.some(t => t.href === l.href && pode(t.permissao))),
+    ...(dono ? [{ href: '/usuarios', label: 'Usuários', icon: UserCog }] : []),
+  ];
 
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    // não deixa os dados deste usuário em cache para o próximo
+    queryClient.clear();
     toast.success('Sessão encerrada');
     router.push('/login');
     router.refresh();
@@ -63,7 +75,7 @@ export function Sidebar() {
       </div>
 
       <nav className='flex flex-col gap-1 p-4 flex-1'>
-        {links.map(({ href, label, icon: Icon }) => {
+        {visiveis.map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
           return (
             <Link
