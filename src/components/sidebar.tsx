@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard,
+  CalendarDays,
   Users,
   HandCoins,
   Settings,
@@ -18,6 +19,7 @@ const links = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/clientes', label: 'Clientes', icon: Users },
   { href: '/emprestimos', label: 'Empréstimos', icon: HandCoins },
+  { href: '/agenda', label: 'Agenda', icon: CalendarDays },
   { href: '/cheques', label: 'Cheques', icon: Receipt },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ];

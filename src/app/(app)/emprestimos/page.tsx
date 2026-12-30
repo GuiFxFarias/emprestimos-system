@@ -6,7 +6,14 @@ import {
 } from '@/lib/supabase/server-queries'
 import { EmprestimosView } from './emprestimos-view'
 
-export default async function EmprestimosPage() {
+export default async function EmprestimosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
+}) {
+  const params = await searchParams
+  const clienteId = typeof params.cliente === 'string' ? params.cliente : null
+  const emprestimoId = typeof params.emprestimo === 'string' ? params.emprestimo : null
   const [clientes, emprestimos, config, pagamentos] = await Promise.all([
     serverFetchClientes(),
     serverFetchEmprestimosCalculados(),
@@ -15,6 +22,9 @@ export default async function EmprestimosPage() {
   ])
   return (
     <EmprestimosView
+      key={`${clienteId ?? 'lista'}-${emprestimoId ?? ''}`}
+      initialClienteId={clienteId}
+      destaqueEmprestimoId={emprestimoId}
       initialClientes={clientes}
       initialEmprestimos={emprestimos}
       initialConfig={config}

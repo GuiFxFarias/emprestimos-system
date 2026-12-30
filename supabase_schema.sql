@@ -137,6 +137,17 @@ create table if not exists public.comprovantes_pagamento (
   created_at     timestamptz not null default now()
 );
 
+-- 3.9 Observações da agenda: sobre o pagamento esperado numa data
+-- (separadas das anotações do empréstimo)
+create table if not exists public.observacoes_pagamento (
+  id             uuid primary key default uuid_generate_v4(),
+  owner_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  emprestimo_id  uuid not null references public.emprestimos(id) on delete cascade,
+  data           date not null,
+  texto          text not null check (char_length(trim(texto)) > 0),
+  created_at     timestamptz not null default now()
+);
+
 -- 4) ÍNDICES --------------------------------------------------
 create index if not exists idx_clientes_owner     on public.clientes(owner_id);
 create index if not exists idx_emprestimos_owner   on public.emprestimos(owner_id);
@@ -154,6 +165,10 @@ create index if not exists idx_anot_cheque_cheque  on public.anotacoes_cheque(ch
 create index if not exists idx_comprovantes_owner  on public.comprovantes_pagamento(owner_id);
 create index if not exists idx_comprovantes_emp    on public.comprovantes_pagamento(emprestimo_id);
 create index if not exists idx_comprovantes_pag    on public.comprovantes_pagamento(pagamento_id);
+
+create index if not exists idx_obs_pag_owner       on public.observacoes_pagamento(owner_id);
+create index if not exists idx_obs_pag_emp         on public.observacoes_pagamento(emprestimo_id);
+create index if not exists idx_obs_pag_data        on public.observacoes_pagamento(data);
 
 -- 5) VIEW DE CÁLCULO -----------------------------------------
 -- 'negociado' com data_negociacao preenchida congela juros/mora/atraso
@@ -199,9 +214,11 @@ select
   -- empréstimo vencido há vários meses acumulava todos os dias desde o
   -- primeiro vencimento (ex: "33 dias de atraso" em vez de "3 dias" no
   -- vencimento mensal mais próximo).
+  -- Período já coberto por juros pago (vencimento efetivo >= data_ref) não
+  -- tem atraso nem mora, mesmo que o vencimento original já tenha passado.
   case
     when e.status = 'quitado' or e.retroativo then 0
-    when ref.data_ref > e.data_vencimento then (ref.data_ref - e.data_vencimento) % e.prazo_dias
+    when ref.data_ref > vef.vencimento_efetivo then (ref.data_ref - e.data_vencimento) % e.prazo_dias
     else 0
   end                                                                        as dias_atraso,
 
@@ -217,7 +234,7 @@ select
 
   -- Mora diária: aplica-se apenas nos dias do período atual (incompleto)
   case
-    when e.status <> 'quitado' and not e.retroativo and ref.data_ref > e.data_vencimento
+    when e.status <> 'quitado' and not e.retroativo and ref.data_ref > vef.vencimento_efetivo
       then round(e.juros_mora_diario_reais * ((ref.data_ref - e.data_vencimento) % e.prazo_dias), 2)
     else 0
   end                                                                        as valor_mora,
@@ -252,9 +269,14 @@ select
         + e.valor_principal * (e.taxa_juros / 100.0)
           * floor((ref.data_ref - e.data_vencimento)::numeric / e.prazo_dias)
         + e.juros_mora_diario_reais
-          * ((ref.data_ref - e.data_vencimento) % e.prazo_dias)
+          * case when ref.data_ref > vef.vencimento_efetivo
+                 then (ref.data_ref - e.data_vencimento) % e.prazo_dias
+                 else 0 end
       , 2)
-  end                                                                        as valor_total_devido
+  end                                                                        as valor_total_devido,
+
+  -- vencimento que vale hoje (avança a cada período de juros pago)
+  vef.vencimento_efetivo
 from public.emprestimos e
 join public.clientes c on c.id = e.cliente_id
 cross join lateral (
@@ -325,6 +347,11 @@ create policy "anot_cheque_delete_own" on public.anotacoes_cheque for delete usi
 create policy "comp_select_own" on public.comprovantes_pagamento for select using (owner_id = auth.uid());
 create policy "comp_insert_own" on public.comprovantes_pagamento for insert with check (owner_id = auth.uid());
 create policy "comp_delete_own" on public.comprovantes_pagamento for delete using (owner_id = auth.uid());
+
+alter table public.observacoes_pagamento enable row level security;
+create policy "obs_pag_select_own" on public.observacoes_pagamento for select using (owner_id = auth.uid());
+create policy "obs_pag_insert_own" on public.observacoes_pagamento for insert with check (owner_id = auth.uid());
+create policy "obs_pag_delete_own" on public.observacoes_pagamento for delete using (owner_id = auth.uid());
 
 -- 7) TRIGGERS -------------------------------------------------
 

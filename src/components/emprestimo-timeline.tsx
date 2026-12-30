@@ -11,6 +11,7 @@ import { AlertCircle, CheckCircle2, Clock, CreditCard, TrendingUp, Pencil, Trash
 import { formatBRL, formatDate } from '@/lib/format'
 import { composicaoNegociado } from '@/lib/recebimentos'
 import { proximaParcelaNegociado } from '@/lib/negociado'
+import { vencimentoAtual } from '@/lib/vencimento'
 import type { EmprestimoCalculado, Pagamento, AnotacaoEmprestimo, ComprovantePagamento } from '@/lib/types'
 
 function addDiasToDataString(dateStr: string, dias: number): string {
@@ -70,7 +71,7 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
     setConfirmDelete(false)
   }
 
-  const venceHoje = e.situacao === 'em_dia' && e.data_vencimento === hoje
+  const venceHoje = e.situacao === 'em_dia' && vencimentoAtual(e) === hoje
   const atrasado = e.situacao === 'atrasado'
   const quitado = e.status === 'quitado'
   const negociado = e.status === 'negociado'
@@ -200,28 +201,35 @@ export const EmprestimoTimeline = memo(function EmprestimoTimeline({
       type: 'vencimento',
     })
   } else if (!negociadoComValor || !e.data_primeira_parcela) {
-    // Um item por período de vencimento: os já vencidos sem pagamento (histórico
-    // de renovação) e o próximo — que vira uma nova renovação se não for pago.
-    for (let periodo = 0; periodo <= e.periodos_atraso; periodo++) {
+    // Um item por período de vencimento: os anteriores (pagos ou não) e o
+    // próximo — que vira uma nova renovação se não for pago.
+    const periodosDesde = (data: string) =>
+      Math.round(differenceInCalendarDays(parseISO(data), parseISO(e.data_vencimento)) / e.prazo_dias)
+    const periodoProximo = periodosDesde(vencimentoAtual(e))
+    const periodosPagos = periodosDesde(e.vencimento_efetivo ?? e.data_vencimento)
+
+    for (let periodo = 0; periodo <= periodoProximo; periodo++) {
       const dataPeriodo = addDiasToDataString(e.data_vencimento, periodo * e.prazo_dias)
-      const isProximo = periodo === e.periodos_atraso
+      const isProximo = periodo === periodoProximo
 
       if (isProximo) {
         timelineItems.push({
           date: dataPeriodo,
           label: venceHoje
-            ? `Vence hoje — ${formatBRL(e.valor_total_devido)}`
+            ? `Vence hoje — ${formatBRL(saldoDevedor)}`
             : emAberto
             ? `Vence em ${formatDate(dataPeriodo)} — juros e mora em dia, falta o principal`
             : atrasado
-            ? `Vence em ${formatDate(dataPeriodo)} (renova se não pago) — ${e.dias_atraso}d de atraso — ${formatBRL(e.valor_total_devido)}`
+            ? `Vence em ${formatDate(dataPeriodo)} (renova se não pago) — ${e.dias_atraso}d de atraso — ${formatBRL(saldoDevedor)}`
             : `Vence em ${formatDate(dataPeriodo)} — ${formatBRL(e.valor_no_vencimento)}`,
           type: 'vencimento',
         })
       } else {
         timelineItems.push({
           date: dataPeriodo,
-          label: periodo === 0
+          label: periodo < periodosPagos
+            ? `Vencimento de ${formatDate(dataPeriodo)} — juros pago`
+            : periodo === 0
             ? `Venceu em ${formatDate(dataPeriodo)} — não pago`
             : `Renovação — venceu em ${formatDate(dataPeriodo)} sem pagamento — + ${formatBRL(e.valor_juros)} de juros`,
           type: 'vencimento_passado',

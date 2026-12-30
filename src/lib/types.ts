@@ -82,6 +82,8 @@ export interface EmprestimoCalculado {
   valor_mora: number
   situacao: Situacao
   valor_total_devido: number
+  // ausente enquanto a migration vencimento_efetivo não rodar no banco
+  vencimento_efetivo?: string
 }
 
 export interface Pagamento {
@@ -100,6 +102,16 @@ export interface AnotacaoEmprestimo {
   id: string
   owner_id: string
   emprestimo_id: string
+  texto: string
+  created_at: string
+}
+
+// observação da agenda sobre o pagamento esperado numa data
+export interface ObservacaoPagamento {
+  id: string
+  owner_id: string
+  emprestimo_id: string
+  data: string
   texto: string
   created_at: string
 }

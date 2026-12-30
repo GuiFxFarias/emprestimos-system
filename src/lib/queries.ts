@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/client'
-import type { EmprestimoCalculado, Cliente, Configuracoes, Pagamento, AnotacaoEmprestimo, PagamentoDestino, ChequeComCliente, ComprovantePagamento, AnotacaoCheque } from '@/lib/types'
+import type { EmprestimoCalculado, Cliente, Configuracoes, Pagamento, AnotacaoEmprestimo, PagamentoDestino, ChequeComCliente, ComprovantePagamento, AnotacaoCheque, ObservacaoPagamento } from '@/lib/types'
+import type { PagamentoAgenda } from '@/lib/agenda'
 
 // ── Query Keys ────────────────────────────────────────────────
 export const queryKeys = {
@@ -8,6 +9,9 @@ export const queryKeys = {
   clientes: () => ['clientes'] as const,
   configuracoes: () => ['configuracoes'] as const,
   pagamentos: () => ['pagamentos'] as const,
+  // prefixo 'pagamentos': invalidar os pagamentos atualiza a agenda junto
+  pagamentosAgenda: () => ['pagamentos', 'agenda'] as const,
+  observacoesPagamento: () => ['observacoes_pagamento'] as const,
   cheques: () => ['cheques'] as const,
   anotacoesCheque: () => ['anotacoes_cheque'] as const,
 }
@@ -39,6 +43,20 @@ export async function fetchAllPagamentos(): Promise<PagamentoResumo[]> {
   const supabase = createClient()
   const { data } = await supabase.from('pagamentos').select('id, emprestimo_id, valor, destino')
   return (data ?? []) as PagamentoResumo[]
+}
+
+export async function fetchPagamentosAgenda(): Promise<PagamentoAgenda[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from('pagamentos').select('emprestimo_id, valor, destino, data_pagamento')
+  if (error) throw new Error(error.message)
+  return data as PagamentoAgenda[]
+}
+
+export async function fetchObservacoesPagamento(): Promise<ObservacaoPagamento[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from('observacoes_pagamento').select('*').order('created_at')
+  if (error) throw new Error(error.message)
+  return data as ObservacaoPagamento[]
 }
 
 export async function fetchCheques(): Promise<ChequeComCliente[]> {

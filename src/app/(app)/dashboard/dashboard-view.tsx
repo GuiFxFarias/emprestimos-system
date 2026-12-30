@@ -7,6 +7,7 @@ import { queryKeys, fetchEmprestimosCalculados, fetchAllPagamentos, fetchCheques
 import { formatBRL, formatDate } from '@/lib/format'
 import { composicaoNegociado, separarRecebido } from '@/lib/recebimentos'
 import { proximaParcelaNegociado, type ProximaParcela } from '@/lib/negociado'
+import { linkEmprestimo, vencimentoAtual } from '@/lib/vencimento'
 import {
   hojeLocal,
   jurosCheque,
@@ -19,8 +20,9 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { MetricCard } from '@/components/metric-card'
+import { CapitalMensal } from '@/components/capital-mensal'
+import { capitalPorMes } from '@/lib/capital'
 import { addDays, format, parseISO } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
 import {
   TrendingUp,
   Wallet,
@@ -37,11 +39,6 @@ import Link from 'next/link'
 
 const DonutChart = dynamic(
   () => import('@/components/dashboard-charts').then(m => m.DonutChart),
-  { ssr: false, loading: () => <Skeleton className="h-24 w-full rounded-xl" style={{ background: 'var(--muted)' }} /> }
-)
-
-const BarChartMensal = dynamic(
-  () => import('@/components/dashboard-charts').then(m => m.BarChartMensal),
   { ssr: false, loading: () => <Skeleton className="h-24 w-full rounded-xl" style={{ background: 'var(--muted)' }} /> }
 )
 
@@ -251,20 +248,13 @@ export function DashboardView({
     { name: 'Quitado', value: quitados.length, color: '#00e5cc' },
   ].filter(d => d.value > 0), [ativos, atrasados, negociados, quitados])
 
-  const barData = useMemo(() => {
-    const grouped: Record<string, number> = {}
-    for (const e of emprestimos) {
-      const key = format(parseISO(e.data_emprestimo), 'MMM/yy', { locale: ptBR })
-      grouped[key] = (grouped[key] ?? 0) + e.valor_principal
-    }
-    return Object.entries(grouped).map(([mes, total]) => ({ mes, total })).slice(-6)
-  }, [emprestimos])
+  const meses = useMemo(() => capitalPorMes(emprestimos, hoje), [emprestimos, hoje])
 
   const urgentes = useMemo(() => {
     const em7dias = format(addDays(parseISO(hoje), 7), 'yyyy-MM-dd')
     const proxVencimentos = ativos
-      .filter(e => e.situacao === 'em_dia' && e.data_vencimento >= hoje && e.data_vencimento <= em7dias)
-      .sort((a, b) => a.data_vencimento.localeCompare(b.data_vencimento))
+      .filter(e => e.situacao === 'em_dia' && vencimentoAtual(e) >= hoje && vencimentoAtual(e) <= em7dias)
+      .sort((a, b) => vencimentoAtual(a).localeCompare(vencimentoAtual(b)))
     // cheque só entra aqui perto do vencimento (ou vencido/devolvido) —
     // antes disso não gera alerta nenhum
     const chequesAlerta = chequesAbertos
@@ -286,7 +276,7 @@ export function DashboardView({
       | { kind: 'emp'; e: EmprestimoCalculado }
       | { kind: 'cheque'; c: ChequeComCliente; situacao: SituacaoCheque }
       | { kind: 'parcela'; e: EmprestimoCalculado; p: ProximaParcela }
-    const dataItem = (i: Item) => i.kind === 'emp' ? i.e.data_vencimento : i.kind === 'cheque' ? i.c.data_vencimento : i.p.data
+    const dataItem = (i: Item) => i.kind === 'emp' ? vencimentoAtual(i.e) : i.kind === 'cheque' ? i.c.data_vencimento : i.p.data
     const proximos: Item[] = [
       ...proxVencimentos.map(e => ({ kind: 'emp' as const, e })),
       ...chequesAlerta.filter(x => x.situacao === 'vence_em_breve').map(x => ({ kind: 'cheque' as const, ...x })),
@@ -330,7 +320,7 @@ export function DashboardView({
 
           <div className="rounded-2xl border p-4" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
             <h3 className="text-sm font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Capital emprestado por mês</h3>
-            <BarChartMensal data={barData} />
+            <CapitalMensal meses={meses} cheques={cheques} />
           </div>
         </div>
       )}
@@ -372,7 +362,7 @@ export function DashboardView({
 function UrgenciaItem({ e, jurosRestante }: { e: EmprestimoCalculado; jurosRestante: number }) {
   return (
     <Link
-      href="/emprestimos"
+      href={linkEmprestimo(e)}
       className="flex items-center justify-between rounded-xl px-3 py-2.5 transition-all duration-150 hover:brightness-125 active:scale-[0.99]"
       style={{ background: 'var(--muted)' }}
     >
@@ -380,7 +370,7 @@ function UrgenciaItem({ e, jurosRestante }: { e: EmprestimoCalculado; jurosResta
         <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>{e.cliente_nome}</p>
         <p className="text-xs" style={{ color: 'var(--muted-foreground)' }}>
           <Calendar className="w-3 h-3 inline mr-1" />
-          {e.dias_atraso > 0 ? `${e.dias_atraso}d de atraso` : `Vence ${formatDate(e.data_vencimento)}`}
+          {e.dias_atraso > 0 ? `${e.dias_atraso}d de atraso` : `Vence ${formatDate(vencimentoAtual(e))}`}
         </p>
       </div>
       <div className="text-right">
@@ -413,7 +403,7 @@ function ParcelaUrgenciaItem({ e, p }: { e: EmprestimoCalculado; p: ProximaParce
 
   return (
     <Link
-      href="/emprestimos"
+      href={linkEmprestimo(e)}
       className="flex items-center justify-between rounded-xl px-3 py-2.5 transition-all duration-150 hover:brightness-125 active:scale-[0.99]"
       style={{ background: 'var(--muted)' }}
     >

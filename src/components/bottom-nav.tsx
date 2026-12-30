@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Users, HandCoins, Receipt, Settings } from 'lucide-react'
+import { LayoutDashboard, Users, HandCoins, Receipt, Settings, CalendarDays } from 'lucide-react'
 
 const links = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/clientes', label: 'Clientes', icon: Users },
   { href: '/emprestimos', label: 'Empréstimos', icon: HandCoins },
+  { href: '/agenda', label: 'Agenda', icon: CalendarDays },
   { href: '/cheques', label: 'Cheques', icon: Receipt },
   { href: '/configuracoes', label: 'Config', icon: Settings },
 ]
@@ -26,7 +27,7 @@ export function BottomNav() {
           <Link
             key={href}
             href={href}
-            className={`flex flex-1 flex-col items-center justify-center gap-1 py-3 text-xs transition-all duration-150 cursor-pointer hover:bg-primary/5 hover:text-primary active:bg-primary/10 ${
+            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-3 text-[10px] transition-all duration-150 cursor-pointer hover:bg-primary/5 hover:text-primary active:bg-primary/10 ${
               active ? 'text-primary' : 'text-muted-foreground'
             }`}
           >

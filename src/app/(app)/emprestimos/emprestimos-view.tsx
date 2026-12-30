@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   queryKeys,
@@ -21,7 +21,8 @@ import { Input } from '@/components/ui/input'
 import { ClienteEmprestimoCard, type ClienteEmprestimoStats } from '@/components/cliente-emprestimo-card'
 import { EmprestimoTimeline } from '@/components/emprestimo-timeline'
 import { NovoEmprestimoDialog, type EmprestimoFormValues } from '@/components/emprestimo-form'
-import { PagamentoDialog, type PagamentoFormValues, calcularRestantes } from '@/components/pagamento-dialog'
+import { PagamentoDialog, type PagamentoFormValues } from '@/components/pagamento-dialog'
+import { registrarPagamento, avisarPagamento } from '@/lib/registrar-pagamento'
 import { EditarEmprestimoDialog, type EditEmprestimoFormValues } from '@/components/editar-emprestimo-dialog'
 import { ClienteAvatar } from '@/components/cliente-avatar'
 import { ArquivoDialog, type ArquivoAberto } from '@/components/arquivo-dialog'
@@ -35,6 +36,7 @@ import {
 import { HandCoins, Plus, ArrowLeft, Search } from 'lucide-react'
 import { hojeLocal } from '@/lib/cheques'
 import { proximaParcelaNegociado } from '@/lib/negociado'
+import { vencimentoAtual } from '@/lib/vencimento'
 import type { EmprestimoCalculado, Cliente, Configuracoes, AnotacaoEmprestimo, ComprovantePagamento } from '@/lib/types'
 
 // data local (toISOString é UTC — depois das 21h já seria "amanhã")
@@ -45,13 +47,15 @@ interface Props {
   initialEmprestimos: EmprestimoCalculado[]
   initialConfig: Configuracoes | null
   initialPagamentos: PagamentoResumo[]
+  initialClienteId: string | null
+  destaqueEmprestimoId: string | null
 }
 
-export function EmprestimosView({ initialClientes, initialEmprestimos, initialConfig, initialPagamentos }: Props) {
+export function EmprestimosView({ initialClientes, initialEmprestimos, initialConfig, initialPagamentos, initialClienteId, destaqueEmprestimoId }: Props) {
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
-  const [selectedClienteId, setSelectedClienteId] = useState<string | null>(null)
+  const [selectedClienteId, setSelectedClienteId] = useState<string | null>(initialClienteId)
   const [openNovo, setOpenNovo] = useState(false)
   const [pagamentoEmp, setPagamentoEmp] = useState<EmprestimoCalculado | null>(null)
   const [editandoEmp, setEditandoEmp] = useState<EmprestimoCalculado | null>(null)
@@ -89,6 +93,16 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
     queryFn: () => fetchClienteDetail(selectedClienteId!),
     enabled: !!selectedClienteId,
   })
+
+  // veio de um link com o empréstimo: rola até ele uma única vez
+  const jaRolou = useRef(false)
+  useEffect(() => {
+    if (jaRolou.current || !destaqueEmprestimoId || !detail) return
+    const card = document.getElementById(`emp-${destaqueEmprestimoId}`)
+    if (!card) return
+    jaRolou.current = true
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [detail, destaqueEmprestimoId])
 
   // ── Derived data ──────────────────────────────────────────────
   // Soma de pagamentos já registrados, por empréstimo (total e só juros)
@@ -129,7 +143,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         // de ter gerado (períodos de atraso) ou sido pago
         statsMap[e.cliente_id].totalJurosFixo += e.valor_juros
         if (e.situacao === 'atrasado') statsMap[e.cliente_id].temAtrasado = true
-        if (e.situacao === 'em_dia' && e.data_vencimento === HOJE) statsMap[e.cliente_id].temVenceHoje = true
+        if (e.situacao === 'em_dia' && vencimentoAtual(e) === HOJE) statsMap[e.cliente_id].temVenceHoje = true
       } else if (e.status === 'negociado') {
         statsMap[e.cliente_id].temNegociado = true
         // valor_negociado é um acordo à parte: só pagamentos feitos como
@@ -212,61 +226,10 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
   const pagamentoMutation = useMutation({
     mutationFn: async ({ values, comprovante }: { values: PagamentoFormValues; comprovante: File | null }) => {
       if (!pagamentoEmp) return
-      const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
-
-      // Negociado com valor: destino é sempre 'quitacao', mas isso não
-      // significa que o pagamento quita tudo — só quita quando o valor
-      // pago cobre o restante do acordo (senão é só mais uma parcela).
-      const negociadoComValor = pagamentoEmp.status === 'negociado' && pagamentoEmp.valor_negociado != null
-      const quitaTudo = negociadoComValor
-        ? values.destino === 'quitacao'
-          && values.valor >= calcularRestantes(pagamentoEmp, pagamentosPorEmp[pagamentoEmp.id] ?? []).total - 0.005
-        : values.destino === 'quitacao'
-      const tipo = quitaTudo ? 'quitacao' : 'parcial'
-
-      const { data: pag, error: pagError } = await supabase.from('pagamentos').insert({
-        owner_id: user!.id,
-        emprestimo_id: pagamentoEmp.id,
-        valor: values.valor,
-        data_pagamento: values.data_pagamento,
-        tipo,
-        destino: values.destino,
-        observacoes: values.observacoes || null,
-      }).select('id').single()
-      if (pagError || !pag) throw new Error(pagError?.message ?? 'Erro desconhecido')
-
-      if (quitaTudo) {
-        const { error: updError } = await supabase.from('emprestimos').update({
-          status: 'quitado',
-          data_quitacao: values.data_pagamento,
-          valor_quitado: values.valor,
-        }).eq('id', pagamentoEmp.id)
-        if (updError) throw new Error(updError.message)
-      }
-
-      // o pagamento já está salvo: se o comprovante falhar, avisa e deixa
-      // anexar depois pelo Histórico
-      let comprovanteFalhou = false
-      if (comprovante) {
-        try {
-          await anexarComprovante(user!.id, pagamentoEmp.id, pag.id, comprovante)
-        } catch {
-          comprovanteFalhou = true
-        }
-      }
-      return { quitaTudo, comprovanteFalhou }
+      return registrarPagamento(pagamentoEmp, pagamentosPorEmp[pagamentoEmp.id] ?? [], values, comprovante)
     },
     onSuccess: (result, { values }) => {
-      const msgs: Record<string, string> = {
-        principal: 'Pagamento do principal registrado!',
-        juros: 'Pagamento dos juros registrado!',
-        atraso: 'Pagamento da mora registrado!',
-      }
-      toast.success(result?.quitaTudo ? 'Empréstimo quitado!' : (msgs[values.destino] ?? 'Pagamento registrado!'))
-      if (result?.comprovanteFalhou) {
-        toast.warning('O comprovante não foi enviado. Anexe de novo pelo Histórico do empréstimo.')
-      }
+      avisarPagamento(result, values.destino)
       setPagamentoEmp(null)
       invalidateAll()
     },
@@ -512,7 +475,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
     const priority = (e: EmprestimoCalculado) => {
       const parcela = proximaParcelaNegociado(e, pagamentosPorEmp[e.id] ?? [], HOJE)
       if (e.situacao === 'atrasado' || parcela?.situacao === 'atrasada') return 0
-      if ((e.situacao === 'em_dia' && e.data_vencimento === HOJE) || parcela?.situacao === 'vence_hoje') return 1
+      if ((e.situacao === 'em_dia' && vencimentoAtual(e) === HOJE) || parcela?.situacao === 'vence_hoje') return 1
       if (e.situacao === 'em_dia') return 2
       return 3
     }
@@ -525,7 +488,10 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
         <div className="flex items-center gap-3 min-w-0">
           <Button
             variant="ghost" size="icon"
-            onClick={() => setSelectedClienteId(null)}
+            onClick={() => {
+              setSelectedClienteId(null)
+              window.history.replaceState(null, '', '/emprestimos')
+            }}
             className="shrink-0"
             style={{ color: 'var(--muted-foreground)' }}
           >
@@ -588,8 +554,8 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
       ) : (
         <div className="flex flex-col gap-4">
           {sorted.map(e => (
+            <div key={e.id} id={`emp-${e.id}`} className="scroll-mt-4">
             <EmprestimoTimeline
-              key={e.id}
               e={e}
               pagamentos={pagamentosPorEmp[e.id] ?? []}
               anotacoes={anotacoesPorEmp[e.id] ?? []}
@@ -604,6 +570,7 @@ export function EmprestimosView({ initialClientes, initialEmprestimos, initialCo
               onVerComprovante={(c, titulo) => setVendoComprovante({ path: c.arquivo_path, titulo })}
               hoje={HOJE}
             />
+            </div>
           ))}
         </div>
       )}
