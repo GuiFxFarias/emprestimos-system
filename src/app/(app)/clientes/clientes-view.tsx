@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+import Link from 'next/link'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -307,10 +308,12 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
               className="rounded-2xl border p-4 flex items-center gap-3 transition-colors hover:border-primary/30"
               style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
             >
-              <ClienteAvatar fotoPath={c.foto_url} nome={c.nome} size={44} />
+              <Link href={`/emprestimos?cliente=${c.id}`} className="shrink-0" aria-label={`Empréstimos de ${c.nome}`}>
+                <ClienteAvatar fotoPath={c.foto_url} nome={c.nome} size={44} />
+              </Link>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-sm" style={{ color: 'var(--foreground)' }}>{c.nome}</span>
+                  <Link href={`/emprestimos?cliente=${c.id}`} className="font-semibold text-sm hover:underline" style={{ color: 'var(--foreground)' }}>{c.nome}</Link>
                   {c.emprestimos_ativos > 0 && (
                     <Badge
                       className="text-xs"

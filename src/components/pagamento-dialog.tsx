@@ -119,9 +119,12 @@ interface Props {
   // comprovante opcional, anexado ao pagamento depois de registrá-lo
   onSubmit: (values: PagamentoFormValues, comprovante: File | null) => Promise<void>
   saving: boolean
+  // abre já em "Juros" em vez de "Quitação total" (usado pela agenda, onde o
+  // card mostra o juros do período)
+  sugerirJuros?: boolean
 }
 
-export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, saving }: Props) {
+export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, saving, sugerirJuros }: Props) {
   const [destino, setDestino] = useState<Destino>('quitacao')
   const [opcaoNegociado, setOpcaoNegociado] = useState<OpcaoNegociado>('parcela')
   const [comprovante, setComprovante] = useState<File | null>(null)
@@ -143,12 +146,13 @@ export function PagamentoDialog({ emprestimo, pagamentos, onClose, onSubmit, sav
     const parcela = r.negociadoComValor ? parcelaAtualNegociado(emprestimo, pagamentos) : null
     // acordo em parcelas: já abre sugerindo a parcela, não o total
     const sugereParcela = !!parcela && parcela.valor < r.total - 0.005
-    setDestino('quitacao')
+    const abreEmJuros = !!sugerirJuros && !r.negociadoComValor && (r.juros > 0 || r.jurosAntecipado)
+    setDestino(abreEmJuros ? 'juros' : 'quitacao')
     setOpcaoNegociado(sugereParcela ? 'parcela' : 'total')
     setComprovante(null)
     form.reset({
-      destino: 'quitacao',
-      valor: sugereParcela ? parcela!.valor : r.total,
+      destino: abreEmJuros ? 'juros' : 'quitacao',
+      valor: abreEmJuros ? (r.juros || emprestimo.valor_juros) : sugereParcela ? parcela!.valor : r.total,
       data_pagamento: hojeLocal(),
       observacoes: '',
     })
