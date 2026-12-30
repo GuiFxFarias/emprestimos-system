@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import Link from 'next/link'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -8,6 +9,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { queryKeys, fetchConfiguracoes } from '@/lib/queries'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
+import { useAcesso } from '@/components/acesso-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -46,6 +48,7 @@ const fields: { name: keyof FormValues; label: string; help: string; step: strin
 
 export function ConfiguracoesView({ initialConfig }: { initialConfig: Configuracoes | null }) {
   const queryClient = useQueryClient()
+  const { dono, pode } = useAcesso()
 
   const { data: config, isLoading } = useQuery({
     queryKey: queryKeys.configuracoes(),
@@ -143,15 +146,24 @@ export function ConfiguracoesView({ initialConfig }: { initialConfig: Configurac
             ))}
           </div>
 
-          <Button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="w-full font-semibold"
-            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-          >
-            {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar configurações'}
-          </Button>
+          {pode('configuracoes.editar') && (
+            <Button
+              type="submit"
+              disabled={saveMutation.isPending}
+              className="w-full font-semibold"
+              style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+            >
+              {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar configurações'}
+            </Button>
+          )}
         </form>
+      )}
+
+      {/* no celular o menu de baixo não tem Usuários */}
+      {dono && (
+        <Link href="/usuarios" className="block mt-4 text-sm font-medium underline md:hidden" style={{ color: 'var(--primary)' }}>
+          Gerenciar usuários
+        </Link>
       )}
     </div>
   )

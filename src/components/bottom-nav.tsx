@@ -2,6 +2,8 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { useAcesso } from '@/components/acesso-provider'
+import { TELAS } from '@/lib/permissoes'
 import { LayoutDashboard, Users, HandCoins, Receipt, Settings, CalendarDays } from 'lucide-react'
 
 const links = [
@@ -15,13 +17,15 @@ const links = [
 
 export function BottomNav() {
   const pathname = usePathname()
+  const { pode } = useAcesso()
+  const visiveis = links.filter(l => TELAS.some(t => t.href === l.href && pode(t.permissao)))
 
   return (
     <nav
       className="fixed bottom-0 left-0 right-0 flex items-stretch border-t md:hidden z-50"
       style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
     >
-      {links.map(({ href, label, icon: Icon }) => {
+      {visiveis.map(({ href, label, icon: Icon }) => {
         const active = pathname.startsWith(href)
         return (
           <Link

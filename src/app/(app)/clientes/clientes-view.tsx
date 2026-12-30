@@ -9,6 +9,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { queryKeys, fetchClientes, fetchEmprestimosCalculados } from '@/lib/queries'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
+import { useAcesso } from '@/components/acesso-provider'
+import { getContaId } from '@/lib/conta'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -61,6 +63,7 @@ interface Props {
 
 export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
   const queryClient = useQueryClient()
+  const { pode } = useAcesso()
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -168,6 +171,7 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
     mutationFn: async (values: FormValues) => {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
+      const contaId = await getContaId(user!.id)
       const payload = {
         nome: values.nome,
         telefone: values.telefone || null,
@@ -178,8 +182,8 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
 
       if (editingId) {
         let foto_url = editingFotoUrl
-        if (foto) foto_url = await uploadFoto(user!.id, editingId, foto)
-        const docs = await aplicarAcoesDocumentos(user!.id, editingId, editingCliente, docsAcoes)
+        if (foto) foto_url = await uploadFoto(contaId, editingId, foto)
+        const docs = await aplicarAcoesDocumentos(contaId, editingId, editingCliente, docsAcoes)
         const { error } = await supabase
           .from('clientes')
           .update({ ...payload, foto_url, ...docs.colunas })
@@ -198,7 +202,7 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
         if (error || !novo) throw new Error(error?.message ?? 'Erro desconhecido')
 
         if (foto) {
-          const foto_url = await uploadFoto(user!.id, novo.id, foto)
+          const foto_url = await uploadFoto(contaId, novo.id, foto)
           if (foto_url) {
             await supabase.from('clientes').update({ foto_url }).eq('id', novo.id)
           }
@@ -207,7 +211,7 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
         // Cliente já foi criado: se os documentos falharem, avisa sem lançar
         // (lançar deixaria o form aberto e um novo "Criar" duplicaria o cliente)
         try {
-          const docs = await aplicarAcoesDocumentos(user!.id, novo.id, null, docsAcoes)
+          const docs = await aplicarAcoesDocumentos(contaId, novo.id, null, docsAcoes)
           if (docs.enviados.length > 0) {
             const { error: errDocs } = await supabase.from('clientes').update(docs.colunas).eq('id', novo.id)
             if (errDocs) {
@@ -260,15 +264,17 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
           <Users className="w-6 h-6" style={{ color: 'var(--primary)' }} />
           <h1 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Clientes</h1>
         </div>
-        <Button
-          onClick={openCreate}
-          size="sm"
-          className="gap-2 font-semibold"
-          style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Novo cliente</span>
-        </Button>
+        {pode('clientes.criar') && (
+          <Button
+            onClick={openCreate}
+            size="sm"
+            className="gap-2 font-semibold"
+            style={{ background: 'var(--primary)', color: 'var(--primary-foreground)' }}
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Novo cliente</span>
+          </Button>
+        )}
       </div>
 
       <div className="relative mb-4">
@@ -294,7 +300,7 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
           <p style={{ color: 'var(--muted-foreground)' }}>
             {search ? 'Nenhum cliente encontrado' : 'Nenhum cliente cadastrado ainda'}
           </p>
-          {!search && (
+          {!search && pode('clientes.criar') && (
             <Button onClick={openCreate} variant="outline" size="sm" style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}>
               Criar primeiro cliente
             </Button>
@@ -343,22 +349,26 @@ export function ClientesView({ initialClientes, initialEmprestimos }: Props) {
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <Button
-                  variant="ghost" size="icon"
-                  className="w-8 h-8 hover:bg-primary/10 hover:text-primary"
-                  onClick={() => openEdit(c)}
-                  style={{ color: 'var(--muted-foreground)' }}
-                >
-                  <Pencil className="w-4 h-4" />
-                </Button>
-                <Button
-                  variant="ghost" size="icon"
-                  className="w-8 h-8 hover:bg-destructive/10"
-                  onClick={() => setDeleteId(c.id)}
-                  style={{ color: 'var(--destructive)' }}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </Button>
+                {pode('clientes.editar') && (
+                  <Button
+                    variant="ghost" size="icon"
+                    className="w-8 h-8 hover:bg-primary/10 hover:text-primary"
+                    onClick={() => openEdit(c)}
+                    style={{ color: 'var(--muted-foreground)' }}
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </Button>
+                )}
+                {pode('clientes.excluir') && (
+                  <Button
+                    variant="ghost" size="icon"
+                    className="w-8 h-8 hover:bg-destructive/10"
+                    onClick={() => setDeleteId(c.id)}
+                    style={{ color: 'var(--destructive)' }}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                )}
               </div>
             </div>
           ))}

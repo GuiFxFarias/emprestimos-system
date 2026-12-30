@@ -1,3 +1,4 @@
+import { exigirPermissao } from '@/lib/acesso-server'
 import {
   serverFetchClientes,
   serverFetchEmprestimosCalculados,
@@ -11,6 +12,7 @@ export default async function EmprestimosPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
+  await exigirPermissao('emprestimos.ver')
   const params = await searchParams
   const clienteId = typeof params.cliente === 'string' ? params.cliente : null
   const emprestimoId = typeof params.emprestimo === 'string' ? params.emprestimo : null

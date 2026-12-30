@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { addMonths, format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
+import { useAcesso } from '@/components/acesso-provider'
 import { CalendarDays, ChevronLeft, ChevronRight, HandCoins, Loader2, StickyNote, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -37,6 +38,7 @@ const fundo = (color: string) => `color-mix(in srgb, ${color} 15%, transparent)`
 
 export function AgendaView({ initialEmprestimos }: { initialEmprestimos: EmprestimoCalculado[] }) {
   const queryClient = useQueryClient()
+  const { pode } = useAcesso()
   const hoje = hojeLocal()
   const [mes, setMes] = useState(hoje.slice(0, 7))
   const [dia, setDia] = useState<string | null>(null)
@@ -65,7 +67,10 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
     for (const ev of eventos) (map[ev.data] ??= []).push(ev)
     return map
   }, [eventos])
-  const visiveis = dia ? porDia[dia] ?? [] : eventos
+  // na visão do mês a lista traz só quem falta pagar; quem já pagou aparece
+  // ao clicar no dia (o calendário mostra todos)
+  const aPagar = eventos.filter(e => e.situacao !== 'pago')
+  const visiveis = dia ? porDia[dia] ?? [] : aPagar
 
   const adicionar = useMutation({
     mutationFn: async (nova: { emprestimo_id: string; data: string; texto: string }) => {
@@ -128,8 +133,6 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
     setMes(format(addMonths(parseISO(`${mes}-01`), delta), 'yyyy-MM'))
     setDia(null)
   }
-
-  const contar = (s: SituacaoEvento) => eventos.filter(e => e.situacao === s).length
 
   return (
     <div className="p-4 md:p-8">
@@ -223,7 +226,7 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
       <div className="min-w-0 lg:order-1">
       <div className="flex items-center justify-between gap-2 mb-3">
         <p className="text-xs" style={{ color: 'var(--muted-foreground)' }}>
-          {dia ? formatDate(dia) : 'Mês inteiro'} · {contar('pago')} pago(s), {contar('pendente')} a pagar no mês
+          {dia ? formatDate(dia) : 'Falta pagar'} · {aPagar.length} a pagar, {eventos.length - aPagar.length} pago(s) no mês
         </p>
         {dia && (
           <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => setDia(null)}>
@@ -232,7 +235,7 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
         )}
       </div>
 
-      {dia && (
+      {dia && pode('agenda.criar') && (
         <NovaObservacao
           key={dia}
           emprestimos={emprestimos.filter(e => e.status !== 'quitado')}
@@ -245,7 +248,7 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
         <Loader2 className="w-5 h-5 animate-spin mx-auto" style={{ color: 'var(--muted-foreground)' }} />
       ) : visiveis.length === 0 ? (
         <p className="text-sm text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
-          {dia ? 'Nada nesse dia' : 'Nenhum pagamento nesse mês'}
+          {dia ? 'Nada nesse dia' : eventos.length ? 'Todos já pagaram nesse mês' : 'Nenhum pagamento nesse mês'}
         </p>
       ) : (
         <div className="flex flex-col gap-2">
@@ -368,6 +371,7 @@ function EventoCard({
   abrindo: boolean
 }) {
   const [anotando, setAnotando] = useState(false)
+  const { pode } = useAcesso()
   const info = SITUACAO[ev.situacao]
 
   return (
@@ -398,15 +402,17 @@ function EventoCard({
       {ev.observacoes.map(o => (
         <div key={o.id} className="rounded-xl px-3 py-2 mt-2 flex items-start gap-2" style={{ background: 'var(--muted)' }}>
           <p className="text-xs flex-1 min-w-0" style={{ color: 'var(--foreground)', whiteSpace: 'pre-wrap' }}>{o.texto}</p>
-          <button
-            type="button"
-            onClick={() => onDelete(o.id)}
-            aria-label="Excluir observação"
-            className="shrink-0 p-0.5 rounded hover:bg-destructive/10 cursor-pointer"
-            style={{ color: 'var(--muted-foreground)' }}
-          >
-            <Trash2 className="w-3 h-3" />
-          </button>
+          {pode('agenda.excluir') && (
+            <button
+              type="button"
+              onClick={() => onDelete(o.id)}
+              aria-label="Excluir observação"
+              className="shrink-0 p-0.5 rounded hover:bg-destructive/10 cursor-pointer"
+              style={{ color: 'var(--muted-foreground)' }}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
         </div>
       ))}
 
@@ -420,7 +426,7 @@ function EventoCard({
       )}
 
       <div className="mt-2 flex items-center justify-between gap-2">
-        {anotando ? <span /> : (
+        {anotando || !pode('agenda.criar') ? <span /> : (
           <button
             type="button"
             onClick={() => setAnotando(true)}
@@ -430,7 +436,7 @@ function EventoCard({
             <StickyNote className="w-3 h-3" /> Anotar
           </button>
         )}
-        {ev.situacao !== 'pago' && (
+        {ev.situacao !== 'pago' && pode('pagamentos.criar') && (
           <Button
             size="sm"
             disabled={abrindo}
