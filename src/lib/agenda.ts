@@ -1,4 +1,5 @@
 import { addDays, addMonths, differenceInCalendarDays, endOfMonth, format, parseISO } from 'date-fns'
+import { composicaoNegociado, separarRecebido } from '@/lib/recebimentos'
 import type { EmprestimoCalculado, ObservacaoPagamento, PagamentoDestino } from '@/lib/types'
 
 // Calendário de pagamentos esperados. Os vencimentos não existem como
@@ -19,6 +20,7 @@ export interface EventoAgenda {
   data: string
   descricao: string
   valor: number | null
+  juros: number            // parte de juros que ainda falta receber
   situacao: SituacaoEvento
   observacoes: ObservacaoPagamento[]
 }
@@ -39,12 +41,15 @@ export function situacaoEvento(pago: boolean, data: string, hoje: string): Situa
   return mes === mesAtual ? 'pendente' : mes < mesAtual ? 'nao_pago' : 'previsto'
 }
 
-type Vencimento = { data: string; descricao: string; valor: number; pago: boolean }
+type Vencimento = { data: string; descricao: string; valor: number; juros: number; pago: boolean }
+
+// quanto da n-ésima cobrança de `valor` ainda falta, dado o total já pago
+const faltaDaCobranca = (valor: number, n: number, pago: number) =>
+  Math.round(Math.min(valor, Math.max(0, valor * (n + 1) - pago)) * 100) / 100
 
 function vencimentosDoMes(e: EmprestimoCalculado, pags: PagamentoAgenda[], mes: string): Vencimento[] {
   const soma = (destino: PagamentoDestino) =>
     pags.filter(p => p.destino === destino).reduce((s, p) => s + p.valor, 0)
-  const quitado = e.status === 'quitado'
   const doMes = (v: Vencimento) => v.data.startsWith(mes)
 
   // acordo negociado: uma entrada por parcela
@@ -52,11 +57,14 @@ function vencimentosDoMes(e: EmprestimoCalculado, pags: PagamentoAgenda[], mes: 
     if (!e.data_primeira_parcela) return []
     const total = e.parcelas_negociado ?? 1
     const pagoAcordo = soma('quitacao')
+    const acordo = composicaoNegociado(e, pags)
+    const parteJuros = acordo.total > 0 ? acordo.juros / acordo.total : 0
     return Array.from({ length: total }, (_, i) => ({
       data: iso(addMonths(parseISO(e.data_primeira_parcela!), i)),
       descricao: `Parcela ${i + 1}/${total}`,
       valor: e.valor_negociado!,
-      pago: quitado || pagoAcordo >= e.valor_negociado! * (i + 1) - 0.005,
+      juros: faltaDaCobranca(e.valor_negociado!, i, pagoAcordo) * parteJuros,
+      pago: pagoAcordo >= e.valor_negociado! * (i + 1) - 0.005,
     })).filter(doMes)
   }
 
@@ -72,23 +80,14 @@ function vencimentosDoMes(e: EmprestimoCalculado, pags: PagamentoAgenda[], mes: 
     const data = iso(addDays(parseISO(e.data_vencimento), n * e.prazo_dias))
     if (data > fimDoMes) break
     if (n > 0 && !recorrente) break
-    if (quitado && e.data_quitacao && data >= e.data_quitacao) break
     // juros congelados na negociação: não renova mais depois dessa data
     if (n > 0 && e.status === 'negociado' && e.data_negociacao && data > e.data_negociacao) break
     vencimentos.push({
       data,
       descricao: n === 0 ? 'Vencimento' : 'Renovação',
       valor: recorrente ? e.valor_juros : principalRestante || e.valor_principal,
-      pago: quitado || (recorrente ? n < periodosPagos : principalRestante <= 0.005),
-    })
-  }
-
-  if (quitado && e.data_quitacao) {
-    vencimentos.push({
-      data: e.data_quitacao,
-      descricao: 'Quitação',
-      valor: e.valor_quitado ?? e.valor_principal,
-      pago: true,
+      juros: recorrente ? faltaDaCobranca(e.valor_juros, n, soma('juros')) : 0,
+      pago: recorrente ? n < periodosPagos : principalRestante <= 0.005,
     })
   }
 
@@ -114,19 +113,23 @@ export function eventosDoMes(
     data,
   })
 
-  for (const e of emprestimos) {
+  // o calendário é só de quem ainda está pagando
+  const abertos = emprestimos.filter(e => e.status !== 'quitado')
+
+  for (const e of abertos) {
     for (const v of vencimentosDoMes(e, pagsPorEmp[e.id] ?? [], mes)) {
       eventos.set(`${e.id}|${v.data}`, {
         ...base(e, v.data),
         descricao: v.descricao,
         valor: v.valor,
+        juros: v.juros,
         situacao: situacaoEvento(v.pago, v.data, hoje),
         observacoes: [],
       })
     }
   }
 
-  const porId = new Map(emprestimos.map(e => [e.id, e]))
+  const porId = new Map(abertos.map(e => [e.id, e]))
   for (const o of observacoes) {
     if (!o.data.startsWith(mes)) continue
     const e = porId.get(o.emprestimo_id)
@@ -136,12 +139,12 @@ export function eventosDoMes(
     if (!evento) {
       // observação numa data sem vencimento (ex.: prometeu pagar dia 15):
       // fica verde se houve qualquer pagamento naquele mês
-      const pago = e.status === 'quitado'
-        || (pagsPorEmp[e.id] ?? []).some(p => p.data_pagamento.startsWith(mes))
+      const pago = (pagsPorEmp[e.id] ?? []).some(p => p.data_pagamento.startsWith(mes))
       evento = {
         ...base(e, o.data),
         descricao: 'Combinado',
         valor: null,
+        juros: 0,
         situacao: situacaoEvento(pago, o.data, hoje),
         observacoes: [],
       }
@@ -153,6 +156,52 @@ export function eventosDoMes(
   return [...eventos.values()].sort(
     (a, b) => a.data.localeCompare(b.data) || a.clienteNome.localeCompare(b.clienteNome)
   )
+}
+
+export interface TotaisAgenda {
+  jurosAReceber: number    // vence no mês exibido e falta pagar
+  jurosRecebidos: number   // pago no mês exibido
+  recebidoTotal: number    // juros + capital pagos no mês exibido
+  capitalNaMesa: number    // emprestado hoje
+  qtdAbertos: number
+  jurosEmAtraso: number    // atrasado hoje
+  qtdAtrasados: number
+}
+
+export function totaisDaAgenda(
+  emprestimos: EmprestimoCalculado[],
+  pagamentos: PagamentoAgenda[],
+  eventos: EventoAgenda[],
+  mes: string,
+): TotaisAgenda {
+  const pagsPorEmp: Record<string, PagamentoAgenda[]> = {}
+  for (const p of pagamentos) (pagsPorEmp[p.emprestimo_id] ??= []).push(p)
+  const soma = (ns: number[]) => Math.round(ns.reduce((s, n) => s + n, 0) * 100) / 100
+
+  // recebido no mês = acumulado até o fim dele menos o acumulado antes dele;
+  // inclui os já quitados, porque o dinheiro entrou
+  const recebidos = emprestimos.map(e => {
+    const pags = pagsPorEmp[e.id] ?? []
+    const ate = separarRecebido(e, pags.filter(p => p.data_pagamento.slice(0, 7) <= mes))
+    const antes = separarRecebido(e, pags.filter(p => p.data_pagamento.slice(0, 7) < mes))
+    return { juros: ate.juros - antes.juros, capital: ate.capital - antes.capital }
+  })
+
+  const abertos = emprestimos.filter(e => e.status !== 'quitado')
+  const atrasados = abertos.filter(e => e.situacao === 'atrasado')
+
+  return {
+    jurosAReceber: soma(eventos.map(ev => ev.juros)),
+    jurosRecebidos: soma(recebidos.map(r => r.juros)),
+    recebidoTotal: soma(recebidos.map(r => r.juros + r.capital)),
+    capitalNaMesa: soma(abertos.map(e => e.valor_principal)),
+    qtdAbertos: abertos.length,
+    jurosEmAtraso: soma(atrasados.map(e => {
+      const pago = soma((pagsPorEmp[e.id] ?? []).filter(p => p.destino === 'juros').map(p => p.valor))
+      return Math.max(0, e.valor_juros * (1 + e.periodos_atraso) - pago)
+    })),
+    qtdAtrasados: atrasados.length,
+  }
 }
 
 // células do calendário: semanas de domingo a sábado, null fora do mês
