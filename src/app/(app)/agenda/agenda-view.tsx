@@ -7,7 +7,8 @@ import { addMonths, format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { useAcesso } from '@/components/acesso-provider'
-import { CalendarDays, ChevronLeft, ChevronRight, HandCoins, Loader2, StickyNote, Trash2 } from 'lucide-react'
+import { AlertCircle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, DollarSign, HandCoins, Loader2, StickyNote, Trash2, Wallet } from 'lucide-react'
+import { MetricCard } from '@/components/metric-card'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
@@ -21,7 +22,7 @@ import {
   fetchObservacoesPagamento,
 } from '@/lib/queries'
 import { createClient } from '@/lib/supabase/client'
-import { diasDoCalendario, eventosDoMes, type EventoAgenda, type SituacaoEvento } from '@/lib/agenda'
+import { diasDoCalendario, eventosDoMes, totaisDaAgenda, type EventoAgenda, type SituacaoEvento } from '@/lib/agenda'
 import { hojeLocal } from '@/lib/cheques'
 import { formatBRL, formatDate } from '@/lib/format'
 import { linkEmprestimo } from '@/lib/vencimento'
@@ -62,6 +63,12 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
     () => eventosDoMes(emprestimos, pagamentos, observacoes, mes, hoje),
     [emprestimos, pagamentos, observacoes, mes, hoje]
   )
+  const totais = useMemo(
+    () => totaisDaAgenda(emprestimos, pagamentos, eventos, mes),
+    [emprestimos, pagamentos, eventos, mes]
+  )
+  const nomeMes = format(parseISO(`${mes}-01`), 'MMMM', { locale: ptBR })
+  const emprestimosTexto = (n: number) => `${n} empréstimo${n !== 1 ? 's' : ''}`
   const porDia = useMemo(() => {
     const map: Record<string, EventoAgenda[]> = {}
     for (const ev of eventos) (map[ev.data] ??= []).push(ev)
@@ -146,6 +153,44 @@ export function AgendaView({ initialEmprestimos }: { initialEmprestimos: Emprest
           Não foi possível carregar as observações. Confira se a migration
           supabase_migration_observacoes_pagamento.sql já rodou no banco.
         </p>
+      )}
+
+      {/* os mesmos valores do painel principal, que nem todo funcionário vê */}
+      {pode('dashboard.ver') && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+          {[
+            {
+              label: `Juros a receber em ${nomeMes}`,
+              valor: totais.jurosAReceber,
+              sub: 'vence no mês e falta pagar',
+              icon: <DollarSign className="w-5 h-5" />,
+              color: '#00e5cc',
+            },
+            {
+              label: `Juros recebidos em ${nomeMes}`,
+              valor: totais.jurosRecebidos,
+              sub: `de ${formatBRL(totais.recebidoTotal)} recebidos no mês`,
+              icon: <CheckCircle2 className="w-5 h-5" />,
+              color: '#00e5cc',
+            },
+            {
+              label: 'Capital na mesa',
+              valor: totais.capitalNaMesa,
+              sub: `hoje · ${emprestimosTexto(totais.qtdAbertos)}`,
+              icon: <Wallet className="w-5 h-5" />,
+              color: 'var(--primary)',
+            },
+            {
+              label: 'Em atraso',
+              valor: totais.jurosEmAtraso,
+              sub: `hoje · ${emprestimosTexto(totais.qtdAtrasados)}`,
+              icon: <AlertCircle className="w-5 h-5" />,
+              color: 'var(--destructive)',
+            },
+          ].map(({ valor, ...m }) => (
+            <MetricCard key={m.label} {...m} value={carregandoPagamentos ? '…' : formatBRL(valor)} />
+          ))}
+        </div>
       )}
 
       {/* no desktop: anotações à esquerda, calendário à direita; no celular o calendário fica em cima */}

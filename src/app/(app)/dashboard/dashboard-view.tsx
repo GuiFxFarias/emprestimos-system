@@ -7,7 +7,7 @@ import { queryKeys, fetchEmprestimosCalculados, fetchAllPagamentos, fetchCheques
 import { formatBRL, formatDate } from '@/lib/format'
 import { composicaoNegociado, separarRecebido } from '@/lib/recebimentos'
 import { proximaParcelaNegociado, type ProximaParcela } from '@/lib/negociado'
-import { linkEmprestimo, vencimentoAtual } from '@/lib/vencimento'
+import { linkEmprestimo, valorVenceEmBreve, vencimentoAtual } from '@/lib/vencimento'
 import {
   hojeLocal,
   jurosCheque,
@@ -254,7 +254,12 @@ export function DashboardView({
     const em7dias = format(addDays(parseISO(hoje), 7), 'yyyy-MM-dd')
     const proxVencimentos = ativos
       .filter(e => e.situacao === 'em_dia' && vencimentoAtual(e) >= hoje && vencimentoAtual(e) <= em7dias)
-      .sort((a, b) => vencimentoAtual(a).localeCompare(vencimentoAtual(b)))
+      .flatMap(e => {
+        const pags = pagamentosPorEmp[e.id] ?? []
+        const pagoPrincipal = pags.filter(p => p.destino === 'principal').reduce((s, p) => s + p.valor, 0)
+        const valor = valorVenceEmBreve(e, pagosPorEmp[e.id]?.juros ?? 0, pagoPrincipal, hoje)
+        return valor == null ? [] : [{ e, valor }]
+      })
     // cheque só entra aqui perto do vencimento (ou vencido/devolvido) —
     // antes disso não gera alerta nenhum
     const chequesAlerta = chequesAbertos
@@ -273,12 +278,12 @@ export function DashboardView({
       .sort((a, b) => a.p.data.localeCompare(b.p.data))
 
     type Item =
-      | { kind: 'emp'; e: EmprestimoCalculado }
+      | { kind: 'emp'; e: EmprestimoCalculado; valor?: number }
       | { kind: 'cheque'; c: ChequeComCliente; situacao: SituacaoCheque }
       | { kind: 'parcela'; e: EmprestimoCalculado; p: ProximaParcela }
     const dataItem = (i: Item) => i.kind === 'emp' ? vencimentoAtual(i.e) : i.kind === 'cheque' ? i.c.data_vencimento : i.p.data
     const proximos: Item[] = [
-      ...proxVencimentos.map(e => ({ kind: 'emp' as const, e })),
+      ...proxVencimentos.map(x => ({ kind: 'emp' as const, ...x })),
       ...chequesAlerta.filter(x => x.situacao === 'vence_em_breve').map(x => ({ kind: 'cheque' as const, ...x })),
       ...parcelas.filter(x => x.p.situacao === 'vence_em_breve').map(x => ({ kind: 'parcela' as const, ...x })),
     ].sort((a, b) => dataItem(a).localeCompare(dataItem(b)))
@@ -290,7 +295,7 @@ export function DashboardView({
       ...proximos,
     ]
     return itens.slice(0, 10)
-  }, [ativos, atrasados, negociados, chequesAbertos, pagamentosPorEmp, hoje])
+  }, [ativos, atrasados, negociados, chequesAbertos, pagosPorEmp, pagamentosPorEmp, hoje])
 
   return (
     <div className="p-4 md:p-8">
@@ -340,7 +345,7 @@ export function DashboardView({
               const jurosTotal = e.valor_juros * (1 + e.periodos_atraso)
               const pagoJuros = pagosPorEmp[e.id]?.juros ?? 0
               const jurosRestante = Math.max(0, jurosTotal - pagoJuros)
-              return <UrgenciaItem key={e.id} e={e} jurosRestante={jurosRestante} />
+              return <UrgenciaItem key={e.id} e={e} jurosRestante={item.valor ?? jurosRestante} />
             })}
           </div>
         </div>
